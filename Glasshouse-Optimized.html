@@ -3696,6 +3696,7 @@
    * 6. PURE DETERMINISTIC BOARD SIMULATOR
    * ========================================================================= */
   const ADJ = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  const DIR_INDEX = { N: 0, E: 1, S: 2, W: 3 };
 
   function reflectDir(dirKey, orient) {
     if (orient === '/') {
@@ -3709,10 +3710,32 @@
 
   const simulationCache = new Map();
   const SIMULATION_CACHE_LIMIT = 32;
+  const gridObjectIds = new WeakMap();
+  const simulationObjectIds = new WeakMap();
+  let nextGridObjectId = 1;
+  let nextSimulationObjectId = 1;
+  let boardRevision = 0;
+  let supplyRevision = 0;
+  let layoutRevision = 0;
+  function getGridObjectId(grid) {
+    let id = gridObjectIds.get(grid);
+    if (!id) { id = nextGridObjectId++; gridObjectIds.set(grid, id); }
+    return id;
+  }
+  function getSimulationObjectId(sim) {
+    let id = simulationObjectIds.get(sim);
+    if (!id) { id = nextSimulationObjectId++; simulationObjectIds.set(sim, id); }
+    return id;
+  }
+  function markBoardChanged(supplyChanged = false) {
+    boardRevision++;
+    if (supplyChanged) supplyRevision++;
+  }
 
   function simulateBoard(grid, seasonIdx, diffKey = state.difficulty, mod = state.modifier, currentTurn = state.turn) {
-    // The serialized grid detects in-place cell edits as well as replaced grids.
-    const key = `${seasonIdx}|${diffKey}|${mod}|${currentTurn}|${JSON.stringify(grid)}`;
+    // Identity and explicit revisions avoid serializing the entire grid on cache lookups.
+    const gridRevisionKey = grid === state.grid ? boardRevision : 0;
+    const key = `${getGridObjectId(grid)}|${gridRevisionKey}|${seasonIdx}|${diffKey}|${mod}|${currentTurn}`;
     const cached = simulationCache.get(key);
     if (cached) {
       simulationCache.delete(key);
@@ -3789,7 +3812,7 @@
     // 3. Ray-traced Sunlight & Rainbow Splitters (Mirror, Prism, Stained Glass)
     const lit = Array.from({ length: N }, () => Array.from({ length: N }, () => ({ lit: false, pureSun: false, rainbow: false })));
     const raySegs = [];
-    const visited = new Set();
+    const visited = new Uint8Array(N * N * 8);
 
     function traceRay(startR, startC, dirKey, isRainbow, bounceCount, isEntry = false) {
       if (bounceCount > 24) return;
@@ -3799,9 +3822,9 @@
       let firstStep = true;
 
       while (r >= 0 && r < N && c >= 0 && c < N) {
-        const vk = `${r},${c},${dirKey},${isRainbow ? 1 : 0}`;
-        if (visited.has(vk)) break;
-        visited.add(vk);
+        const vk = ((r * N + c) << 3) | (DIR_INDEX[dirKey] << 1) | (isRainbow ? 1 : 0);
+        if (visited[vk]) break;
+        visited[vk] = 1;
 
         lit[r][c].lit = true;
         if (isRainbow) lit[r][c].rainbow = true;
@@ -4200,11 +4223,16 @@
     const oy = Math.floor(topPad + (availH - bh) / 2);
     const pad = Math.max(9, Math.floor(tile * 0.21));
 
+    const centers = new Array(N * N);
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      centers[r * N + c] = { x: ox + (c + 0.5) * tile, y: oy + (r + 0.5) * tile };
+    }
     state.layout = {
-      N, tile, ox, oy, bw, bh, pad,
+      N, tile, ox, oy, bw, bh, pad, centers,
       frameX: ox - pad, frameY: oy - pad, frameW: bw + pad * 2, frameH: bh + pad * 2,
       dockH, desktopRails,
     };
+    layoutRevision++;
 
     if (state.ambient.length === 0) initAmbient();
   }
@@ -4239,7 +4267,7 @@
   }
 
   function cellCenter(r, c, lay = state.layout) {
-    return { x: lay.ox + (c + 0.5) * lay.tile, y: lay.oy + (r + 0.5) * lay.tile };
+    return lay.centers ? lay.centers[r * lay.N + c] : { x: lay.ox + (c + 0.5) * lay.tile, y: lay.oy + (r + 0.5) * lay.tile };
   }
 
   function hitTestCell(clientX, clientY) {
@@ -4346,6 +4374,12 @@
   const staticBackdropCache = new Map();
   const STATIC_BACKDROP_CACHE_BUDGET = 64 * 1024 * 1024;
   let staticBackdropCacheBytes = 0;
+  const boardGroundCache = new Map();
+  const BOARD_GROUND_CACHE_BUDGET = 32 * 1024 * 1024;
+  let boardGroundCacheBytes = 0;
+  const boardEntityCache = new Map();
+  const BOARD_ENTITY_CACHE_BUDGET = 32 * 1024 * 1024;
+  let boardEntityCacheBytes = 0;
 
   function renderBoardTo(targetCtx, W, H, sim, season, tSec, includeOverlay = true, customLayout = null) {
     const lay = customLayout || state.layout;
@@ -4496,6 +4530,26 @@
       targetCtx.restore();
     }
 
+    const groundLiveCtx = targetCtx;
+    const canCacheGround = targetCtx === ctx && !customLayout
+      && Math.ceil(bw * dpr) * Math.ceil(bh * dpr) * 4 <= BOARD_GROUND_CACHE_BUDGET;
+    const groundCacheKey = canCacheGround
+      ? `${getSimulationObjectId(sim)}|${layoutRevision}|${dpr}|${N}|${tile}|${ox}|${oy}|${season.chill ? 1 : 0}|${season.galeStage}`
+      : null;
+    let groundCanvas = canCacheGround ? boardGroundCache.get(groundCacheKey) : null;
+    if (groundCanvas) {
+      boardGroundCache.delete(groundCacheKey);
+      boardGroundCache.set(groundCacheKey, groundCanvas);
+      targetCtx.drawImage(groundCanvas, ox, oy, bw, bh);
+    } else {
+      if (canCacheGround) {
+        groundCanvas = document.createElement('canvas');
+        groundCanvas.width = Math.max(1, Math.ceil(bw * dpr));
+        groundCanvas.height = Math.max(1, Math.ceil(bh * dpr));
+        targetCtx = groundCanvas.getContext('2d');
+        targetCtx.setTransform(dpr, 0, 0, dpr, -ox * dpr, -oy * dpr);
+      }
+
     // 3. Textured Soil Cells + Condition Ground Washes
     for (let r = 0; r < N; r++) {
       for (let c = 0; c < N; c++) {
@@ -4570,6 +4624,21 @@
       }
     }
 
+      if (canCacheGround) {
+        const bytes = groundCanvas.width * groundCanvas.height * 4;
+        targetCtx = groundLiveCtx;
+        targetCtx.drawImage(groundCanvas, ox, oy, bw, bh);
+        boardGroundCache.set(groundCacheKey, groundCanvas);
+        boardGroundCacheBytes += bytes;
+        while (boardGroundCacheBytes > BOARD_GROUND_CACHE_BUDGET && boardGroundCache.size) {
+          const oldestKey = boardGroundCache.keys().next().value;
+          const oldestCanvas = boardGroundCache.get(oldestKey);
+          boardGroundCache.delete(oldestKey);
+          boardGroundCacheBytes -= oldestCanvas.width * oldestCanvas.height * 4;
+        }
+      }
+    }
+
     // 4. Water Channel Shimmer Overlay
     targetCtx.save();
     for (let r = 0; r < N; r++) {
@@ -4593,17 +4662,51 @@
       drawWindStreamlines(targetCtx, lay, sim.windRays, sim.galePower, tSec, season.windDir);
     }
 
+    const entityDisplayGrid = (includeOverlay && state._previewGrid) ? state._previewGrid : state.grid;
+    let hasAnimatedBrazier = false;
+    if (targetCtx === ctx && includeOverlay && !customLayout && !state._previewGrid
+      && state.anim.pop.size === 0 && state.anim.flash.size === 0 && state.anim.harvestPulse.size === 0
+      && sim.windHits.length === 0) {
+      for (let r = 0; r < N && !hasAnimatedBrazier; r++) {
+        for (let c = 0; c < N; c++) {
+          if (entityDisplayGrid[r][c]?.type === 'brazier') { hasAnimatedBrazier = true; break; }
+        }
+      }
+    }
+    const canCacheEntities = targetCtx === ctx && includeOverlay && !customLayout && !state._previewGrid
+      && !state.resolving && !hasAnimatedBrazier
+      && state.anim.pop.size === 0 && state.anim.flash.size === 0 && state.anim.harvestPulse.size === 0
+      && sim.windHits.length === 0
+      && Math.ceil(bw * dpr) * Math.ceil(bh * dpr) * 4 <= BOARD_ENTITY_CACHE_BUDGET;
+    const entityCacheKey = canCacheEntities
+      ? `${getGridObjectId(entityDisplayGrid)}|${boardRevision}|${getSimulationObjectId(sim)}|${layoutRevision}|${dpr}`
+      : null;
+    let entityCanvas = canCacheEntities ? boardEntityCache.get(entityCacheKey) : null;
+    if (entityCanvas) {
+      boardEntityCache.delete(entityCacheKey);
+      boardEntityCache.set(entityCacheKey, entityCanvas);
+      targetCtx.drawImage(entityCanvas, ox, oy, bw, bh);
+    } else {
+      const entityLiveCtx = targetCtx;
+      if (canCacheEntities) {
+        entityCanvas = document.createElement('canvas');
+        entityCanvas.width = Math.max(1, Math.ceil(bw * dpr));
+        entityCanvas.height = Math.max(1, Math.ceil(bh * dpr));
+        targetCtx = entityCanvas.getContext('2d');
+        targetCtx.setTransform(dpr, 0, 0, dpr, -ox * dpr, -oy * dpr);
+      }
+
     // 7. Build wind-hit lookup for crisp glass/stained legibility cues
-    const windHitMap = new Map();
+    const windHitMap = new Array(N * N);
     if (includeOverlay && sim.windHits && sim.windHits.length) {
       for (let i = 0; i < sim.windHits.length; i++) {
         const h = sim.windHits[i];
-        windHitMap.set(`${h.r},${h.c}`, h.willShatter ? 'shatter' : 'crack');
+        windHitMap[h.r * N + h.c] = h.willShatter ? 'shatter' : 'crack';
       }
     }
 
     // 8. Tile Entities (with Contact Shadows & High-DPI Botanical Art)
-    const displayGrid = (includeOverlay && state._previewGrid) ? state._previewGrid : state.grid;
+      const displayGrid = entityDisplayGrid;
     const drawShadow = (cx, cy, rx, ry, alpha = 0.34) => {
       targetCtx.save();
       targetCtx.fillStyle = `rgba(22, 13, 6, ${alpha})`;
@@ -4710,7 +4813,7 @@
 
         // Crisp screen-pixel durability & wind-hit overlays on glass / stained tiles
         if (includeOverlay && (cell.type === 'glass' || cell.type === 'stained')) {
-          const hitKind = windHitMap.get(key) || null;
+          const hitKind = windHitMap[r * N + c] || null;
           const damaged = cell.hp === 1;
           if (damaged || hitKind) {
             const badgeR = Math.max(5.5, Math.min(9.5, tile * 0.145));
@@ -4787,6 +4890,21 @@
             }
             targetCtx.restore();
           }
+        }
+      }
+    }
+
+      if (canCacheEntities) {
+        const bytes = entityCanvas.width * entityCanvas.height * 4;
+        targetCtx = entityLiveCtx;
+        targetCtx.drawImage(entityCanvas, ox, oy, bw, bh);
+        boardEntityCache.set(entityCacheKey, entityCanvas);
+        boardEntityCacheBytes += bytes;
+        while (boardEntityCacheBytes > BOARD_ENTITY_CACHE_BUDGET && boardEntityCache.size) {
+          const oldestKey = boardEntityCache.keys().next().value;
+          const oldestCanvas = boardEntityCache.get(oldestKey);
+          boardEntityCache.delete(oldestKey);
+          boardEntityCacheBytes -= oldestCanvas.width * oldestCanvas.height * 4;
         }
       }
     }
@@ -5274,12 +5392,11 @@
     const focus = state.touchPreviewCell || (state.kbdMode ? state.kbdCell : state.hoverCell);
     const modalId = getTopOpenModalId();
     const previewKey = [
-      JSON.stringify(state.grid), state.seasonIdx, activeSeasonIdx, simTurn,
+      boardRevision, supplyRevision, state.seasonIdx, activeSeasonIdx, simTurn,
       state.difficulty, state.modifier, state.started ? 1 : 0,
       state.resolving ? 1 : 0, state.photoMode ? 1 : 0, state.forecastMode ? 1 : 0,
       focus ? `${focus.r},${focus.c}` : '-', modalId || '-', state.selectedTool,
       state.selectedSpecies, state.mirrorOrient, state.actionsLeft, state.flipsLeft,
-      JSON.stringify(state.supply),
     ].join('|');
     const cachedPreview = previewCache.get(previewKey);
     if (cachedPreview) {
