@@ -3744,6 +3744,7 @@
    * ========================================================================= */
   const ADJ = [[-1, 0], [1, 0], [0, -1], [0, 1]];
   const DIR_INDEX = { N: 0, E: 1, S: 2, W: 3 };
+  const SIM_LIT_FLAG = 1, SIM_PURE_SUN_FLAG = 2, SIM_RAINBOW_FLAG = 4;
 
   const REFLECT_SLASH = { N: 'E', E: 'N', S: 'W', W: 'S' };
   const REFLECT_BACKSLASH = { N: 'W', W: 'N', S: 'E', E: 'S' };
@@ -3877,7 +3878,6 @@
     }
 
     // 3. Ray-traced Sunlight & Rainbow Splitters (Mirror, Prism, Stained Glass)
-    const LIT_FLAG = 1, PURE_SUN_FLAG = 2, RAINBOW_FLAG = 4;
     const lit = new Uint8Array(cellCount);
     const raySegs = [];
     const visited = new Uint8Array(N * N * 8);
@@ -3895,7 +3895,7 @@
         visited[vk] = 1;
 
         const litIndex = r * N + c;
-        lit[litIndex] |= LIT_FLAG | (isRainbow ? RAINBOW_FLAG : PURE_SUN_FLAG);
+        lit[litIndex] |= SIM_LIT_FLAG | (isRainbow ? SIM_RAINBOW_FLAG : SIM_PURE_SUN_FLAG);
 
         const tile = grid[r][c];
         if (tile && tile.type === 'wall') {
@@ -4002,9 +4002,9 @@
 
         const index = r * N + c;
         const lightFlags = lit[index];
-        const isLit = (lightFlags & LIT_FLAG) !== 0;
-        const isPure = (lightFlags & PURE_SUN_FLAG) !== 0;
-        const isRain = (lightFlags & RAINBOW_FLAG) !== 0;
+        const isLit = (lightFlags & SIM_LIT_FLAG) !== 0;
+        const isPure = (lightFlags & SIM_PURE_SUN_FLAG) !== 0;
+        const isRain = (lightFlags & SIM_RAINBOW_FLAG) !== 0;
         const isWet = wet[index] !== 0;
         const isSh = sheltered[index] !== 0;
         const isHeat = heated[index] !== 0;
@@ -4635,8 +4635,8 @@
         const isWet = sim.wet[cellIndex] !== 0;
         const isHeat = sim.heated[cellIndex] !== 0;
         const lightFlags = sim.lit[cellIndex];
-        const isLit = (lightFlags & 1) !== 0;
-        const isRain = (lightFlags & 4) !== 0;
+        const isLit = (lightFlags & SIM_LIT_FLAG) !== 0;
+        const isRain = (lightFlags & SIM_RAINBOW_FLAG) !== 0;
         const isSh = sim.sheltered[cellIndex] !== 0;
 
         targetCtx.save();
@@ -5952,8 +5952,8 @@
     const lightFlags = sim.lit[cellIndex];
     const info = sim.plantInfo[cellIndex];
     const isWet = sim.wet[cellIndex] !== 0;
-    const isLit = (lightFlags & 1) !== 0;
-    const isRain = (lightFlags & 4) !== 0;
+    const isLit = (lightFlags & SIM_LIT_FLAG) !== 0;
+    const isRain = (lightFlags & SIM_RAINBOW_FLAG) !== 0;
     const isHeat = sim.heated[cellIndex] !== 0;
     const isSh = sim.sheltered[cellIndex] !== 0;
 
@@ -5986,7 +5986,7 @@
     const badgesEl = document.getElementById('ttBadges');
     const b = [];
     if (isRain) b.push('<span class="badge-pill b-rain">Rainbow</span>');
-    if ((lightFlags & 2) !== 0 && (!isRain || (cell?.type === 'plant' && cell.species === 'tulip'))) b.push('<span class="badge-pill b-sun">Pure Sun</span>');
+    if ((lightFlags & SIM_PURE_SUN_FLAG) !== 0 && (!isRain || (cell?.type === 'plant' && cell.species === 'tulip'))) b.push('<span class="badge-pill b-sun">Pure Sun</span>');
     if (isWet) b.push('<span class="badge-pill b-wet">Wet</span>');
     if (isHeat) b.push('<span class="badge-pill b-heat">Heated</span>');
     if (isSh) b.push('<span class="badge-pill b-sh">Sheltered</span>');
