@@ -3247,7 +3247,7 @@
    * 5. CANVAS REFERENCES, GAME STATE, MODAL MANAGER & PERSISTED PREFERENCES
    * ========================================================================= */
   const canvas = document.getElementById('gameCanvas');
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
   let dpr = Math.min(2, window.devicePixelRatio || 1);
   let viewW = window.innerWidth;
   let viewH = window.innerHeight;
@@ -3261,6 +3261,9 @@
   let bannerTimer = null;
   let resizeRaf = 0;
   let resizeTimeout = null;
+  let cachedCanvasRect = null;
+  let pendingPointerMove = null;
+  let pointerMoveRaf = 0;
   let loopErrorStreak = 0;
   let lastLoopErrLogAt = 0;
   let loopPausedForError = false;
@@ -4178,10 +4181,16 @@
     viewW = window.innerWidth;
     viewH = window.innerHeight;
     dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.max(1, Math.round(viewW * dpr));
-    canvas.height = Math.max(1, Math.round(viewH * dpr));
-    canvas.style.width = `${viewW}px`;
-    canvas.style.height = `${viewH}px`;
+    const pixelWidth = Math.max(1, Math.round(viewW * dpr));
+    const pixelHeight = Math.max(1, Math.round(viewH * dpr));
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+    const cssWidth = `${viewW}px`;
+    const cssHeight = `${viewH}px`;
+    if (canvas.style.width !== cssWidth) canvas.style.width = cssWidth;
+    if (canvas.style.height !== cssHeight) canvas.style.height = cssHeight;
+    cachedCanvasRect = canvas.getBoundingClientRect();
+    lightGradientCaches.delete(ctx);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
@@ -4271,7 +4280,7 @@
   }
 
   function hitTestCell(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
+    const rect = cachedCanvasRect || canvas.getBoundingClientRect();
     const x = clientX - rect.left;
     const y = clientY - rect.top;
     const { ox, oy, tile, N } = state.layout;
@@ -4646,7 +4655,8 @@
         if (!sim.wet[r][c].wet) continue;
         const p = cellCenter(r, c, lay);
         const shimmer = 0.28 + Math.sin(tSec * 2.5 + r * 0.9 + c * 1.1) * 0.14;
-        targetCtx.fillStyle = `rgba(186, 230, 253, ${shimmer.toFixed(2)})`;
+        targetCtx.globalAlpha = shimmer;
+        targetCtx.fillStyle = 'rgba(186, 230, 253, 1)';
         targetCtx.beginPath();
         targetCtx.ellipse(p.x - tile * 0.22, p.y + tile * 0.28, tile * 0.10, tile * 0.04, 0, 0, Math.PI * 2);
         targetCtx.fill();
@@ -4932,10 +4942,15 @@
     drawCompassMarkers(targetCtx, lay, season, sim.galePower, tSec, includeOverlay && state.forecastMode && state.seasonIdx < TOTAL_SEASONS - 1);
   }
 
+  const lightGradientCaches = new WeakMap();
+  const LIGHT_GRADIENT_CACHE_LIMIT = 512;
+
   function drawLightBeams(targetCtx, lay, raySegs, tSec) {
     targetCtx.save();
     targetCtx.lineCap = 'round';
     targetCtx.globalCompositeOperation = 'lighter';
+    let gradientCache = lightGradientCaches.get(targetCtx);
+    if (!gradientCache) { gradientCache = new Map(); lightGradientCaches.set(targetCtx, gradientCache); }
     for (const seg of raySegs) {
       let x1 = lay.ox + (seg.c1 + 0.5) * lay.tile;
       let y1 = lay.oy + (seg.r1 + 0.5) * lay.tile;
@@ -4949,23 +4964,35 @@
       }
       const pulse = 0.85 + Math.sin(tSec * 3.8 + (seg.r1 + seg.c1) * 0.7) * 0.15;
 
+      targetCtx.globalAlpha = pulse;
       if (seg.rainbow) {
-        const g = targetCtx.createLinearGradient(x1, y1, x2, y2);
-        g.addColorStop(0, `rgba(244, 114, 182, ${(0.34 * pulse).toFixed(2)})`);
-        g.addColorStop(0.28, `rgba(253, 224, 71, ${(0.36 * pulse).toFixed(2)})`);
-        g.addColorStop(0.58, `rgba(74, 222, 128, ${(0.32 * pulse).toFixed(2)})`);
-        g.addColorStop(1, `rgba(56, 189, 248, ${(0.36 * pulse).toFixed(2)})`);
+        const transform = targetCtx.getTransform ? targetCtx.getTransform() : null;
+        const transformKey = transform ? `${transform.a}|${transform.b}|${transform.c}|${transform.d}|${transform.e}|${transform.f}` : 'default';
+        const gradientKey = `${x1}|${y1}|${x2}|${y2}|${transformKey}`;
+        let g = gradientCache.get(gradientKey);
+        if (!g) {
+          g = targetCtx.createLinearGradient(x1, y1, x2, y2);
+          g.addColorStop(0, 'rgba(244, 114, 182, 0.34)');
+          g.addColorStop(0.28, 'rgba(253, 224, 71, 0.36)');
+          g.addColorStop(0.58, 'rgba(74, 222, 128, 0.32)');
+          g.addColorStop(1, 'rgba(56, 189, 248, 0.36)');
+          gradientCache.set(gradientKey, g);
+          while (gradientCache.size > LIGHT_GRADIENT_CACHE_LIMIT) gradientCache.delete(gradientCache.keys().next().value);
+        } else {
+          gradientCache.delete(gradientKey);
+          gradientCache.set(gradientKey, g);
+        }
         targetCtx.strokeStyle = g;
         targetCtx.lineWidth = Math.max(8, lay.tile * 0.24);
         targetCtx.beginPath(); targetCtx.moveTo(x1, y1); targetCtx.lineTo(x2, y2); targetCtx.stroke();
-        targetCtx.strokeStyle = `rgba(255, 255, 255, ${(0.55 * pulse).toFixed(2)})`;
+        targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
         targetCtx.lineWidth = Math.max(2, lay.tile * 0.055);
         targetCtx.beginPath(); targetCtx.moveTo(x1, y1); targetCtx.lineTo(x2, y2); targetCtx.stroke();
       } else {
-        targetCtx.strokeStyle = `rgba(255, 220, 102, ${(0.22 * pulse).toFixed(2)})`;
+        targetCtx.strokeStyle = 'rgba(255, 220, 102, 0.22)';
         targetCtx.lineWidth = Math.max(10, lay.tile * 0.26);
         targetCtx.beginPath(); targetCtx.moveTo(x1, y1); targetCtx.lineTo(x2, y2); targetCtx.stroke();
-        targetCtx.strokeStyle = `rgba(255, 252, 214, ${(0.52 * pulse).toFixed(2)})`;
+        targetCtx.strokeStyle = 'rgba(255, 252, 214, 0.52)';
         targetCtx.lineWidth = Math.max(2.5, lay.tile * 0.075);
         targetCtx.beginPath(); targetCtx.moveTo(x1, y1); targetCtx.lineTo(x2, y2); targetCtx.stroke();
       }
@@ -5474,7 +5501,7 @@
     }
   }
 
-  function exportPostcardPng() {
+  async function exportPostcardPng() {
     try {
       const includeRank = document.getElementById('photoIncludeRank').checked;
       const out = document.createElement('canvas');
@@ -5505,13 +5532,23 @@
         octx.fillText(text, viewW / 2, by + 15.5);
       }
 
-      const dataUrl = out.toDataURL('image/png');
       const a = document.createElement('a');
       a.download = `glasshouse-${sanitizeSeed(state.seed).replace(/[^a-zA-Z0-9_-]/g, '') || 'garden'}.png`;
-      a.href = dataUrl;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      if (typeof out.toBlob === 'function' && typeof URL.createObjectURL === 'function') {
+        const blob = await new Promise(resolve => out.toBlob(resolve, 'image/png'));
+        if (!blob) throw new Error('PNG encoding failed');
+        const objectUrl = URL.createObjectURL(blob);
+        a.href = objectUrl;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      } else {
+        a.href = out.toDataURL('image/png');
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
       showToast('Postcard PNG saved!');
     } catch (_) {
       showToast('PNG export blocked in this frame — take a screenshot in Photo Mode.');
@@ -5910,6 +5947,7 @@
     const snap = state.undoStack.pop();
     state.grid = snap.grid;
     state.supply = snap.supply;
+    markBoardChanged(true);
     state.actionsLeft = snap.actionsLeft;
     state.flipsLeft = snap.flipsLeft;
     state.extraFlips = snap.extraFlips;
@@ -6126,6 +6164,7 @@
   }
 
   function postAction() {
+    markBoardChanged(true);
     state.touchPreviewCell = null;
     lastTouchPillKey = '';
     syncTouchConfirmPill(false);
@@ -6145,6 +6184,7 @@
   async function resolveEndTurn() {
     if (state.resolving || state.gameOver || !state.started) return;
     state.resolving = true;
+    markBoardChanged();
     state.onboard.ended = true;
     state.forecastMode = false;
     state.touchPreviewCell = null;
@@ -6195,6 +6235,7 @@
 
       if (info.willGrow && cell.stage < 3) {
         cell.stage++;
+        markBoardChanged();
         triggerPop(r, c);
         spawnFloat(r, c, 'Grew!', '#6ee7b7', 12);
         await sleep(70);
@@ -6210,11 +6251,14 @@
           if (cell.witherRisk) {
             if (cell.stage > 1) {
               cell.stage--;
+              markBoardChanged();
               spawnFloat(r, c, 'Withered!', '#f87171', 12);
             }
             cell.witherRisk = false;
+            markBoardChanged();
           } else {
             cell.witherRisk = true;
+            markBoardChanged();
           }
         }
         await sleep(80);
@@ -6224,6 +6268,7 @@
 
       cell.litLast = info.isLit;
       cell.wateredLast = info.isWet;
+      markBoardChanged();
       document.getElementById('scoreVal').textContent = state.score;
     }
 
@@ -6231,9 +6276,11 @@
       const tile = state.grid[hit.r][hit.c];
       if (!tile) continue;
       tile.hp -= sim.galePower;
+      markBoardChanged();
       triggerFlash(hit.r, hit.c, '#fecaca');
       if (tile.hp <= 0) {
         state.grid[hit.r][hit.c] = null;
+        markBoardChanged();
         state.stats.shatters++;
         turnShatters++;
         spawnBurst(hit.r, hit.c, 'shard', 20);
@@ -6839,6 +6886,7 @@
     if (state.modifier === 'nomirrors') state.supply.mirror = 0;
 
     state.grid = generateBoard(state.seed, state.gridSize, state.difficulty, state.modifier);
+    markBoardChanged(true);
     state.seasonIdx = 0;
     state.turn = 1;
     state.actionsLeft = gc.actions;
@@ -6922,6 +6970,7 @@
     state.stats = (saved.stats && typeof saved.stats === 'object') ? { ...state.stats, ...saved.stats } : state.stats;
     state.onboard = (saved.onboard && typeof saved.onboard === 'object') ? { ...state.onboard, ...saved.onboard } : state.onboard;
     state.grid = saved.grid.map(row => row.map(sanitizeCell));
+    markBoardChanged(true);
     state.supply = {};
     BASE_TOOL_ORDER.forEach(k => {
       if (k === 'trowel') return;
@@ -7047,8 +7096,8 @@
       if (hudEl) layoutResizeObserver.observe(hudEl);
       if (dockEl) layoutResizeObserver.observe(dockEl);
     }
-    document.addEventListener('fullscreenchange', syncFullscreenButton);
-    document.addEventListener('webkitfullscreenchange', syncFullscreenButton);
+    document.addEventListener('fullscreenchange', () => { syncFullscreenButton(); scheduleResize(); });
+    document.addEventListener('webkitfullscreenchange', () => { syncFullscreenButton(); scheduleResize(); });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         if (loopRaf) cancelAnimationFrame(loopRaf);
@@ -7227,16 +7276,28 @@
 
     canvas.addEventListener('pointermove', e => {
       if (!state.started || state.photoMode || e.pointerType === 'touch') return;
-      if (getTopOpenModalId()) { hideTooltip(); return; }
-      state.isTouch = false;
-      state.kbdMode = false;
-      const hit = hitTestCell(e.clientX, e.clientY);
-      state.hoverCell = hit;
-      if (hit) updateTooltip(e.clientX, e.clientY, hit);
-      else hideTooltip();
+      pendingPointerMove = { x: e.clientX, y: e.clientY };
+      if (!pointerMoveRaf) {
+        pointerMoveRaf = requestAnimationFrame(() => {
+          pointerMoveRaf = 0;
+          const point = pendingPointerMove;
+          pendingPointerMove = null;
+          if (!point || !state.started || state.photoMode) return;
+          if (getTopOpenModalId()) { hideTooltip(); return; }
+          state.isTouch = false;
+          state.kbdMode = false;
+          const hit = hitTestCell(point.x, point.y);
+          state.hoverCell = hit;
+          if (hit) updateTooltip(point.x, point.y, hit);
+          else hideTooltip();
+        });
+      }
     });
 
     canvas.addEventListener('pointerleave', () => {
+      pendingPointerMove = null;
+      if (pointerMoveRaf) cancelAnimationFrame(pointerMoveRaf);
+      pointerMoveRaf = 0;
       state.hoverCell = null;
       hideTooltip();
     });
@@ -7405,6 +7466,7 @@
     syncLensButton();
 
     state.grid = generateBoard(getUtcDailySeed(), state.gridSize, state.difficulty, state.modifier);
+    markBoardChanged(true);
     state.supply = { ...gCfg().startSupply };
     if (state.modifier === 'glassless') state.supply.glass = 0;
     if (state.modifier === 'nomirrors') state.supply.mirror = 0;
