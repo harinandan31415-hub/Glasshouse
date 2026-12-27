@@ -4236,6 +4236,7 @@
     if (canvas.style.height !== cssHeight) canvas.style.height = cssHeight;
     cachedCanvasRect = canvas.getBoundingClientRect();
     lightGradientCaches.delete(ctx);
+    brazierGradientCaches.delete(ctx);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
@@ -4808,11 +4809,35 @@
 
           if (cell.type === 'brazier') {
             const flicker = 0.28 + Math.sin(tSec * 9.5 + r * 2 + c) * 0.09;
-            const fg = targetCtx.createRadialGradient(0, -tile * 0.05, tile * 0.08, 0, -tile * 0.05, tile * 0.56);
-            fg.addColorStop(0, `rgba(255, 224, 130, ${flicker})`);
-            fg.addColorStop(1, 'rgba(251, 146, 60, 0)');
+            let glowCache = brazierGradientCaches.get(targetCtx);
+            if (!glowCache) {
+              glowCache = new Map();
+              brazierGradientCaches.set(targetCtx, glowCache);
+            }
+            const transform = targetCtx.getTransform ? targetCtx.getTransform() : null;
+            const glowKey = transform
+              ? `${tile}|${transform.a}|${transform.b}|${transform.c}|${transform.d}|${transform.e}|${transform.f}`
+              : null;
+            let fg = glowKey ? glowCache.get(glowKey) : null;
+            if (!fg) {
+              fg = targetCtx.createRadialGradient(0, -tile * 0.05, tile * 0.08, 0, -tile * 0.05, tile * 0.56);
+              fg.addColorStop(0, 'rgba(255, 224, 130, 1)');
+              fg.addColorStop(1, 'rgba(251, 146, 60, 0)');
+              if (glowKey) {
+                glowCache.set(glowKey, fg);
+                while (glowCache.size > BRAZIER_GRADIENT_CACHE_LIMIT) {
+                  glowCache.delete(glowCache.keys().next().value);
+                }
+              }
+            } else {
+              glowCache.delete(glowKey);
+              glowCache.set(glowKey, fg);
+            }
+            targetCtx.save();
+            targetCtx.globalAlpha = flicker;
             targetCtx.fillStyle = fg;
             targetCtx.beginPath(); targetCtx.arc(0, -tile * 0.05, tile * 0.56, 0, Math.PI * 2); targetCtx.fill();
+            targetCtx.restore();
           }
 
           if (cell.type === 'plant' && sim.plantInfo.get(key)?.isLit && sim.plantInfo.get(key)?.isWet) {
@@ -4989,6 +5014,10 @@
 
   const lightGradientCaches = new WeakMap();
   const LIGHT_GRADIENT_CACHE_LIMIT = 512;
+  const brazierGradientCaches = new WeakMap();
+  const BRAZIER_GRADIENT_CACHE_LIMIT = 128;
+  const compassTextWidthCache = new Map();
+  const COMPASS_TEXT_WIDTH_CACHE_LIMIT = 64;
 
   function drawLightBeams(targetCtx, lay, raySegs, tSec) {
     targetCtx.save();
@@ -5164,6 +5193,25 @@
     targetCtx.restore();
   }
 
+  function getCompassTextWidth(targetCtx, font, text) {
+    const key = `${font}|${text}`;
+    const cached = compassTextWidthCache.get(key);
+    if (cached !== undefined) {
+      compassTextWidthCache.delete(key);
+      compassTextWidthCache.set(key, cached);
+      return cached;
+    }
+    targetCtx.save();
+    targetCtx.font = font;
+    const width = targetCtx.measureText(text).width;
+    targetCtx.restore();
+    compassTextWidthCache.set(key, width);
+    while (compassTextWidthCache.size > COMPASS_TEXT_WIDTH_CACHE_LIMIT) {
+      compassTextWidthCache.delete(compassTextWidthCache.keys().next().value);
+    }
+    return width;
+  }
+
   function drawCompassMarkers(targetCtx, lay, season, galePower, tSec, isForecast) {
     const drawBadge = (side, txt, bg, stroke, fg) => {
       const gap = Math.max(18, Math.min(26, lay.tile * 0.36));
@@ -5178,7 +5226,7 @@
       targetCtx.save();
       targetCtx.font = `700 ${fSz}px ${getFontSans()}`;
       const padX = 10;
-      const bw = Math.max(58, targetCtx.measureText(txt).width + padX * 2);
+      const bw = Math.max(58, getCompassTextWidth(targetCtx, targetCtx.font, txt) + padX * 2);
       const bh = 22;
 
       targetCtx.fillStyle = bg;
