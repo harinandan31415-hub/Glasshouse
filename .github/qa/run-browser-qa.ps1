@@ -6,57 +6,43 @@ if ($LASTEXITCODE -ne 0 -or -not $RepoRoot) {
 }
 Set-Location $RepoRoot
 
+$CurrentCommit = "4f586a20d5edc887727a442cc4aca4e96c9c8ca0"
 $BaselineCommit = "e78391795b8ac599f37be99ad7c49a662927506c"
-$BaselineWorktree = Join-Path $env:TEMP "glasshouse-browser-qa-baseline"
-$BaselineAdded = $false
 
-try {
-    if (Test-Path $BaselineWorktree) {
-        throw "The temporary baseline path already exists: $BaselineWorktree. Remove or rename it before retrying."
-    }
-
-    Write-Host "[1/4] Preparing the exact pre-optimization baseline..." -ForegroundColor Cyan
-    & git worktree add --detach $BaselineWorktree $BaselineCommit
+Write-Host "[1/3] Checking that the exact GitHub game versions are available locally..." -ForegroundColor Cyan
+foreach ($Object in @(
+    ($CurrentCommit + ":Glasshouse-Optimized.html"),
+    ($BaselineCommit + ":Glasshouse-Optimized.html")
+)) {
+    & git cat-file -e $Object
     if ($LASTEXITCODE -ne 0) {
-        throw "Could not create the baseline Git worktree."
-    }
-    $BaselineAdded = $true
-    $env:BASELINE_HTML = Join-Path $BaselineWorktree "Glasshouse-Optimized.html"
-
-    Write-Host "[2/4] Installing the isolated Playwright QA dependency..." -ForegroundColor Cyan
-    & npm install --prefix .github/qa --no-package-lock --no-audit --no-fund
-    if ($LASTEXITCODE -ne 0) {
-        throw "Playwright installation failed. Check that Node.js 22+ and npm are installed and internet access is available."
-    }
-
-    $PlaywrightCli = Join-Path $RepoRoot ".github\qa\node_modules\playwright\cli.js"
-    if (-not (Test-Path $PlaywrightCli)) {
-        throw "Playwright CLI was not found after installation."
-    }
-
-    Write-Host "[3/4] Installing the dedicated Chromium test browser..." -ForegroundColor Cyan
-    & node $PlaywrightCli install chromium
-    if ($LASTEXITCODE -ne 0) {
-        throw "Chromium installation failed."
-    }
-
-    Write-Host "[4/4] Running desktop/mobile and 6x6/8x8 browser tests..." -ForegroundColor Cyan
-    & node .github/qa/browser-qa.mjs
-    $TestExitCode = $LASTEXITCODE
-    if ($TestExitCode -ne 0) {
-        throw "Browser QA failed with exit code $TestExitCode. Inspect qa-artifacts/browser-qa-report.json and screenshots before changing the game."
-    }
-
-    Write-Host "All browser QA cases passed." -ForegroundColor Green
-    Write-Host "Metrics: $RepoRoot\qa-artifacts\browser-qa-report.json"
-    Write-Host "Screenshots: $RepoRoot\qa-artifacts\screenshots"
-}
-finally {
-    Remove-Item Env:\BASELINE_HTML -ErrorAction SilentlyContinue
-    if ($BaselineAdded) {
-        & git worktree remove --force $BaselineWorktree
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning "The temporary baseline worktree could not be removed automatically: $BaselineWorktree"
-        }
+        throw "Required Git object is missing: $Object. Run 'git fetch origin' and retry."
     }
 }
+
+Write-Host "[2/3] Installing the isolated Playwright QA dependency..." -ForegroundColor Cyan
+& npm install --prefix .github/qa --no-package-lock --no-audit --no-fund
+if ($LASTEXITCODE -ne 0) {
+    throw "Playwright installation failed. Check that Node.js and npm are installed and internet access is available."
+}
+
+$PlaywrightCli = Join-Path $RepoRoot ".github\qa\node_modules\playwright\cli.js"
+if (-not (Test-Path $PlaywrightCli)) {
+    throw "Playwright CLI was not found after installation."
+}
+
+Write-Host "[3/3] Installing Chromium and running the browser test matrix..." -ForegroundColor Cyan
+& node $PlaywrightCli install chromium
+if ($LASTEXITCODE -ne 0) {
+    throw "Chromium installation failed."
+}
+
+& node .github/qa/browser-qa.mjs
+$TestExitCode = $LASTEXITCODE
+if ($TestExitCode -ne 0) {
+    throw "Browser QA failed with exit code $TestExitCode. Inspect qa-artifacts/browser-qa-report.json and screenshots before changing the game."
+}
+
+Write-Host "All browser QA cases passed." -ForegroundColor Green
+Write-Host "Metrics: $RepoRoot\qa-artifacts\browser-qa-report.json"
+Write-Host "Screenshots: $RepoRoot\qa-artifacts\screenshots"
