@@ -3805,38 +3805,57 @@
     const maxTurns = (mod === 'par') ? Math.max(2, GRID_CFG[N].turns - 1) : GRID_CFG[N].turns;
     const galePower = getGaleStrength(season, diffKey);
 
-    // 1. Water & Copper Pipe 1-Tile Leap BFS
-    const wet = Array.from({ length: N }, () => Array.from({ length: N }, () => ({ wet: false, viaPipe: false })));
-    const q = [];
+    // 1. Water & Copper Pipe 1-Tile Leap BFS (flat typed arrays + compact queue)
+    const cellCount = N * N;
+    const wet = new Uint8Array(cellCount);
+    const wetViaPipe = new Uint8Array(cellCount);
+    const queueCells = new Uint16Array(cellCount);
+    const queueViaPipe = new Uint8Array(cellCount);
+    let queueLength = 0;
     for (let r = 0; r < N; r++) {
       for (let c = 0; c < N; c++) {
         if (grid[r][c]?.type === 'cistern') {
-          wet[r][c].wet = true;
-          q.push({ r, c, pipe: false });
+          const index = r * N + c;
+          wet[index] = 1;
+          queueCells[queueLength] = index;
+          queueViaPipe[queueLength] = 0;
+          queueLength++;
         }
       }
     }
     let queueHead = 0;
-    while (queueHead < q.length) {
-      const cur = q[queueHead++];
-      const t = grid[cur.r][cur.c];
-      for (const [dr, dc] of ADJ) {
-        const nr = cur.r + dr, nc = cur.c + dc;
+    while (queueHead < queueLength) {
+      const currentIndex = queueCells[queueHead];
+      const currentViaPipe = queueViaPipe[queueHead++];
+      const r = Math.floor(currentIndex / N);
+      const c = currentIndex - r * N;
+      const currentIsPipe = grid[r][c]?.type === 'pipe';
+      for (let dir = 0; dir < 4; dir++) {
+        const dr = ADJ[dir][0], dc = ADJ[dir][1];
+        const nr = r + dr, nc = c + dc;
         if (nr < 0 || nr >= N || nc < 0 || nc >= N) continue;
-        if (!wet[nr][nc].wet) {
-          wet[nr][nc].wet = true;
-          wet[nr][nc].viaPipe = cur.pipe;
+        const nextIndex = nr * N + nc;
+        if (!wet[nextIndex]) {
+          wet[nextIndex] = 1;
+          wetViaPipe[nextIndex] = currentViaPipe;
           if (isCellWaterConductor(grid[nr][nc])) {
-            q.push({ r: nr, c: nc, pipe: grid[nr][nc].type === 'pipe' });
+            queueCells[queueLength] = nextIndex;
+            queueViaPipe[queueLength] = grid[nr][nc].type === 'pipe' ? 1 : 0;
+            queueLength++;
           }
         }
-        if (t?.type === 'pipe') {
-          const jr = cur.r + dr * 2, jc = cur.c + dc * 2;
-          if (jr >= 0 && jr < N && jc >= 0 && jc < N && !wet[jr][jc].wet) {
-            wet[jr][jc].wet = true;
-            wet[jr][jc].viaPipe = true;
-            if (isCellWaterConductor(grid[jr][jc])) {
-              q.push({ r: jr, c: jc, pipe: grid[jr][jc].type === 'pipe' });
+        if (currentIsPipe) {
+          const jr = r + dr * 2, jc = c + dc * 2;
+          if (jr >= 0 && jr < N && jc >= 0 && jc < N) {
+            const jumpIndex = jr * N + jc;
+            if (!wet[jumpIndex]) {
+              wet[jumpIndex] = 1;
+              wetViaPipe[jumpIndex] = 1;
+              if (isCellWaterConductor(grid[jr][jc])) {
+                queueCells[queueLength] = jumpIndex;
+                queueViaPipe[queueLength] = grid[jr][jc].type === 'pipe' ? 1 : 0;
+                queueLength++;
+              }
             }
           }
         }
@@ -3844,21 +3863,22 @@
     }
 
     // 2. Heat aura (Braziers heat self + 4 orthogonal neighbors)
-    const heated = Array.from({ length: N }, () => Array(N).fill(false));
+    const heated = new Uint8Array(cellCount);
     for (let r = 0; r < N; r++) {
       for (let c = 0; c < N; c++) {
         if (grid[r][c]?.type === 'brazier') {
-          heated[r][c] = true;
-          for (const [dr, dc] of ADJ) {
-            const nr = r + dr, nc = c + dc;
-            if (nr >= 0 && nr < N && nc >= 0 && nc < N) heated[nr][nc] = true;
+          heated[r * N + c] = 1;
+          for (let dir = 0; dir < 4; dir++) {
+            const nr = r + ADJ[dir][0], nc = c + ADJ[dir][1];
+            if (nr >= 0 && nr < N && nc >= 0 && nc < N) heated[nr * N + nc] = 1;
           }
         }
       }
     }
 
     // 3. Ray-traced Sunlight & Rainbow Splitters (Mirror, Prism, Stained Glass)
-    const lit = Array.from({ length: N }, () => Array.from({ length: N }, () => ({ lit: false, pureSun: false, rainbow: false })));
+    const LIT_FLAG = 1, PURE_SUN_FLAG = 2, RAINBOW_FLAG = 4;
+    const lit = new Uint8Array(cellCount);
     const raySegs = [];
     const visited = new Uint8Array(N * N * 8);
 
@@ -3874,9 +3894,8 @@
         if (visited[vk]) break;
         visited[vk] = 1;
 
-        lit[r][c].lit = true;
-        if (isRainbow) lit[r][c].rainbow = true;
-        else lit[r][c].pureSun = true;
+        const litIndex = r * N + c;
+        lit[litIndex] |= LIT_FLAG | (isRainbow ? RAINBOW_FLAG : PURE_SUN_FLAG);
 
         const tile = grid[r][c];
         if (tile && tile.type === 'wall') {
@@ -3928,7 +3947,7 @@
     }
 
     // 4. Wind Gale Simulation & Glass / Stained Shielding
-    const sheltered = Array.from({ length: N }, () => Array(N).fill(false));
+    const sheltered = new Uint8Array(cellCount);
     const windHits = [];
     const windRays = [];
     const wd = DIRS[season.windDir];
@@ -3943,13 +3962,13 @@
       let endR = r, endC = c;
 
       while (r >= 0 && r < N && c >= 0 && c < N) {
-        if (blocked) sheltered[r][c] = true;
+        if (blocked) sheltered[r * N + c] = 1;
         else {
           endR = r; endC = c;
           const t = grid[r][c];
           if (isCellFrostShield(t)) {
             blocked = true;
-            sheltered[r][c] = true;
+            sheltered[r * N + c] = 1;
             if ((t.type === 'glass' || t.type === 'stained') && galePower > 0) {
               hitGlass = true;
               const willShatter = (t.hp - galePower) <= 0;
@@ -3964,7 +3983,7 @@
     }
 
     // 5. Scoring & Exact Per-Plant Ledger Parity (base + bonus - appliedChill === totalPts)
-    const plantInfo = new Map();
+    const plantInfo = new Array(cellCount);
     let totalBasePts = 0;
     let totalBonusPts = 0;
     let totalChillPenalty = 0;
@@ -3981,12 +4000,14 @@
         const t = grid[r][c];
         if (!t || t.type !== 'plant') continue;
 
-        const isLit = lit[r][c].lit;
-        const isPure = lit[r][c].pureSun;
-        const isRain = lit[r][c].rainbow;
-        const isWet = wet[r][c].wet;
-        const isSh = sheltered[r][c];
-        const isHeat = heated[r][c];
+        const index = r * N + c;
+        const lightFlags = lit[index];
+        const isLit = (lightFlags & LIT_FLAG) !== 0;
+        const isPure = (lightFlags & PURE_SUN_FLAG) !== 0;
+        const isRain = (lightFlags & RAINBOW_FLAG) !== 0;
+        const isWet = wet[index] !== 0;
+        const isSh = sheltered[index] !== 0;
+        const isHeat = heated[index] !== 0;
         const camelliaAutumnImmune = t.species === 'camellia' && season.id === 'autumn';
         if (t.stage === 3) stage3Count++;
 
@@ -4042,7 +4063,7 @@
         for (const [dr, dc] of ADJ) {
           const nr = r + dr, nc = c + dc;
           const nt = grid[nr]?.[nc];
-          if (nt && nt.type === 'plant' && nt.species === 'camellia' && wet[nr][nc].wet) camAura++;
+          if (nt && nt.type === 'plant' && nt.species === 'camellia' && wet[nr * N + nc]) camAura++;
         }
         if (camAura > 0 && isWet) {
           xPts += camAura;
@@ -4070,11 +4091,11 @@
         totalChillPenalty += effChill;
         totalPts += pts;
 
-        plantInfo.set(`${r},${c}`, {
+        plantInfo[index] = {
           pts, bPts, xPts, cPen, effChill, isLit, isPure, isRain, isWet, isSh, isHeat,
           chillDanger, camelliaAutumnImmune, willGrow: isLit && isWet && t.stage < 3,
           reasons,
-        });
+        };
       }
     }
 
@@ -4086,7 +4107,7 @@
     else { cur = stage2PlusReady; met = cur >= cDef.goal; }
 
     return {
-      wet, heated, lit, sheltered, raySegs, windHits, windRays, galePower,
+      wet, wetViaPipe, heated, lit, sheltered, raySegs, windHits, windRays, galePower,
       plantInfo, totalBasePts, totalBonusPts, totalChillPenalty, totalPts,
       litWetBlooms, rainbowBlooms, stage2PlusReady, shelteredPlants, chillHitCount, stage3Count,
       contract: { ...cDef, cur, met },
@@ -4610,11 +4631,13 @@
       for (let c = 0; c < N; c++) {
         const x = ox + c * tile, y = oy + r * tile;
         const alt = (r + c) % 2 === 0;
-        const isWet = sim.wet[r][c].wet;
-        const isHeat = sim.heated[r][c];
-        const isLit = sim.lit[r][c].lit;
-        const isRain = sim.lit[r][c].rainbow;
-        const isSh = sim.sheltered[r][c];
+        const cellIndex = r * N + c;
+        const isWet = sim.wet[cellIndex] !== 0;
+        const isHeat = sim.heated[cellIndex] !== 0;
+        const lightFlags = sim.lit[cellIndex];
+        const isLit = (lightFlags & 1) !== 0;
+        const isRain = (lightFlags & 4) !== 0;
+        const isSh = sim.sheltered[cellIndex] !== 0;
 
         targetCtx.save();
         targetCtx.beginPath(); targetCtx.roundRect(x + 1, y + 1, tile - 2, tile - 2, 6); targetCtx.clip();
@@ -4698,7 +4721,7 @@
     targetCtx.save();
     for (let r = 0; r < N; r++) {
       for (let c = 0; c < N; c++) {
-        if (!sim.wet[r][c].wet) continue;
+        if (!sim.wet[r * N + c]) continue;
         const p = cellCenter(r, c, lay);
         const shimmer = 0.28 + Math.sin(tSec * 2.5 + r * 0.9 + c * 1.1) * 0.14;
         targetCtx.globalAlpha = shimmer;
@@ -4778,6 +4801,8 @@
         if (!cell) continue;
         const p = cellCenter(r, c, lay);
         const key = `${r},${c}`;
+        const cellIndex = r * N + c;
+        const plantInfo = sim.plantInfo[cellIndex];
         const x = ox + c * tile, y = oy + r * tile;
 
         const popV = state.anim.pop.get(key) || 0;
@@ -4840,9 +4865,9 @@
             targetCtx.restore();
           }
 
-          if (cell.type === 'plant' && sim.plantInfo.get(key)?.isLit && sim.plantInfo.get(key)?.isWet) {
+          if (cell.type === 'plant' && plantInfo?.isLit && plantInfo?.isWet) {
             const gg = targetCtx.createRadialGradient(0, -tile * 0.06, tile * 0.06, 0, -tile * 0.06, tile * 0.48);
-            gg.addColorStop(0, sim.plantInfo.get(key).isRain ? 'rgba(232, 121, 249, 0.28)' : 'rgba(253, 224, 71, 0.24)');
+            gg.addColorStop(0, plantInfo.isRain ? 'rgba(232, 121, 249, 0.28)' : 'rgba(253, 224, 71, 0.24)');
             gg.addColorStop(1, 'rgba(255, 255, 255, 0)');
             targetCtx.fillStyle = gg;
             targetCtx.beginPath(); targetCtx.arc(0, -tile * 0.06, tile * 0.48, 0, Math.PI * 2); targetCtx.fill();
@@ -4852,7 +4877,7 @@
           targetCtx.drawImage(SPRITES[spKey], -drawSz / 2, -drawSz / 2, drawSz, drawSz);
 
           if (cell.type === 'plant') {
-            const info = sim.plantInfo.get(key);
+            const info = plantInfo;
             const badgeSz = Math.max(10, tile * 0.21);
             if (info?.chillDanger) {
               targetCtx.fillStyle = '#1d4ed8';
@@ -5149,13 +5174,13 @@
               targetCtx.beginPath(); targetCtx.moveTo(p.x, p.y); targetCtx.lineTo(q.x, q.y); targetCtx.stroke();
             }
           });
-        } else if (t.type === 'plant' && t.species === 'camellia' && sim.wet[r][c].wet) {
+        } else if (t.type === 'plant' && t.species === 'camellia' && sim.wet[r * N + c]) {
           ADJ.forEach(([dr, dc]) => {
             const nr = r + dr, nc = c + dc;
             const nt = grid[nr]?.[nc];
             if (nt && nt.type === 'plant') {
               const q = cellCenter(nr, nc, lay);
-              const neighborWet = sim.wet[nr][nc].wet;
+              const neighborWet = sim.wet[nr * N + nc] !== 0;
               targetCtx.setLineDash(neighborWet ? [] : [4, 4]);
               targetCtx.strokeStyle = neighborWet
                 ? `rgba(244, 63, 94, ${pulse.toFixed(2)})`
@@ -5923,12 +5948,14 @@
     const { sim, hasPreview, previewDelta, forecastActive } = getSimWithPreview();
     const season = SEASONS[previewSeasonIdx()];
     const key = `${r},${c}`;
-    const info = sim.plantInfo.get(key);
-    const isWet = sim.wet[r][c].wet;
-    const isLit = sim.lit[r][c].lit;
-    const isRain = sim.lit[r][c].rainbow;
-    const isHeat = sim.heated[r][c];
-    const isSh = sim.sheltered[r][c];
+    const cellIndex = r * state.gridSize + c;
+    const lightFlags = sim.lit[cellIndex];
+    const info = sim.plantInfo[cellIndex];
+    const isWet = sim.wet[cellIndex] !== 0;
+    const isLit = (lightFlags & 1) !== 0;
+    const isRain = (lightFlags & 4) !== 0;
+    const isHeat = sim.heated[cellIndex] !== 0;
+    const isSh = sim.sheltered[cellIndex] !== 0;
 
     let title = 'Empty Garden Bed';
     let desc = 'Ready for flora, moss, mirrors, or wind shields.';
@@ -5959,7 +5986,7 @@
     const badgesEl = document.getElementById('ttBadges');
     const b = [];
     if (isRain) b.push('<span class="badge-pill b-rain">Rainbow</span>');
-    if (sim.lit[r][c].pureSun && (!isRain || (cell?.type === 'plant' && cell.species === 'tulip'))) b.push('<span class="badge-pill b-sun">Pure Sun</span>');
+    if ((lightFlags & 2) !== 0 && (!isRain || (cell?.type === 'plant' && cell.species === 'tulip'))) b.push('<span class="badge-pill b-sun">Pure Sun</span>');
     if (isWet) b.push('<span class="badge-pill b-wet">Wet</span>');
     if (isHeat) b.push('<span class="badge-pill b-heat">Heated</span>');
     if (isSh) b.push('<span class="badge-pill b-sh">Sheltered</span>');
@@ -6315,7 +6342,7 @@
     for (let i = 0; i < plantEntries.length; i++) {
       const [r, c] = plantEntries[i];
       const cell = state.grid[r][c];
-      const info = sim.plantInfo.get(`${r},${c}`);
+      const info = sim.plantInfo[r * state.gridSize + c];
       if (!cell || !info) continue;
 
       if (info.pts > 0) {
