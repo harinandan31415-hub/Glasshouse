@@ -34,6 +34,6 @@ The performance figures are measurements from the computer/browser running the s
 
 ## GitHub Actions
 
-The workflow is now manual-only (workflow_dispatch). When hosted runner availability returns, open the repository's Actions tab, select Glasshouse browser validation, choose branch qa/glasshouse-browser-validation-2026-12-27, and select Run workflow.
+Hosted QA is restricted to deliberate pushes to this QA branch, so ordinary main-branch development does not trigger the workflow. When hosted-runner allowance is available again, make an empty commit on this branch and push it to trigger the comparison.
 
 Running the PowerShell script locally does not consume GitHub Actions hosted-runner minutes.
