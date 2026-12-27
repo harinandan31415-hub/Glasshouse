@@ -1,6 +1,6 @@
 # Glasshouse browser QA
 
-This test suite compares the canonical optimized game with its exact immediate pre-optimization version. It does not edit either game file.
+This test suite compares the canonical optimized game with its exact immediate pre-optimization version. It does not edit either game file or depend on the contents of your Windows working copy.
 
 ## Run locally on Windows
 
@@ -11,15 +11,18 @@ Requirements:
 - Internet access for the one-time Playwright/Chromium installation.
 - Enough free disk space for the browser download and test artifacts.
 
-From PowerShell, inside a clone of this repository:
+From PowerShell, inside your existing Glasshouse Git checkout:
 
     git fetch origin
     git switch qa/glasshouse-browser-validation-2026-12-27
+    git pull --ff-only
     .\.github\qa\run-browser-qa.ps1
 
-The script creates a temporary detached Git worktree at the exact baseline commit, installs the isolated Playwright dependency under .github/qa, installs Chromium, and runs the test matrix. It removes the temporary worktree afterward. It does not modify main, the canonical game file, or repository dependencies.
+The script reads both exact HTML files directly from their Git commit objects using git show. It does not use a possibly stale Glasshouse-Optimized.html in your working folder, and does not create or switch a secondary worktree. This also avoids Windows CRLF/LF working-copy differences: blob checks are performed against the original committed bytes.
 
-The test harness verifies the game blob IDs before launching a browser. If either build differs from the expected commit, it stops rather than silently comparing the wrong files.
+The current game is pinned to commit 4f586a20d5edc887727a442cc4aca4e96c9c8ca0 (blob 79c192ee654ef96cab9c6b062a3c800e0ca2cd64). The baseline is pinned to commit e78391795b8ac599f37be99ad7c49a662927506c (blob 7ce016801a0caaabf09158b75c31a80b6270ff26). If either commit is not available locally, fetch the repository and rerun.
+
+The script installs Playwright only under .github/qa/node_modules, downloads Chromium if necessary, and writes generated reports into qa-artifacts. It does not modify main, the canonical game file, or your original project files.
 
 ## Results
 
@@ -34,6 +37,4 @@ The performance figures are measurements from the computer/browser running the s
 
 ## GitHub Actions
 
-Hosted QA is restricted to deliberate pushes to this QA branch, so ordinary main-branch development does not trigger the workflow. When hosted-runner allowance is available again, make an empty commit on this branch and push it to trigger the comparison.
-
-Running the PowerShell script locally does not consume GitHub Actions hosted-runner minutes.
+GitHub-hosted browser QA is paused while the account's hosted-runner allowance is exhausted. The local PowerShell runner does not consume GitHub Actions hosted-runner minutes. A hosted workflow can be restored when the allowance becomes available again.
