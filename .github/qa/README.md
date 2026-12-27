@@ -25,10 +25,10 @@ The test harness verifies the game blob IDs before launching a browser. If eithe
 
 The runner creates:
 
-- qa-artifacts/browser-qa-report.json — startup timings, frame intervals, end-turn timings, long tasks, heap information where Chromium exposes it, errors, and baseline-vs-optimized comparisons.
+- qa-artifacts/browser-qa-report.json — startup timings, requestAnimationFrame cadence, measured game-loop callback work, end-turn timings, long tasks, heap information where Chromium exposes it, errors, and baseline-vs-optimized comparisons.
 - qa-artifacts/screenshots/ — title, gameplay, post-turn, and failure screenshots for each tested build/viewport/grid size.
 
-The matrix covers desktop (1440×900) and mobile (390×844) viewport profiles, both 6×6 and 8×8 boards, a deterministic seed, startup, the field guide, keyboard placement, Undo, end-turn simulation, and a viewport resize.
+The matrix covers desktop (1440×900) and mobile-sized (390×844, device scale factor 2) Chromium viewports, both 6×6 and 8×8 boards, a deterministic seed, startup, the field guide, keyboard placement, Undo, end-turn simulation, and a viewport resize. The mobile profile is an emulated viewport, not a test on a physical phone.
 
 The performance figures are measurements from the computer/browser running the suite. They are not universal FPS guarantees. Run the suite more than once on the same machine before drawing conclusions from small timing differences.
 
