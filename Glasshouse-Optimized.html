@@ -4702,6 +4702,7 @@
     }
 
     const entityDisplayGrid = (includeOverlay && state._previewGrid) ? state._previewGrid : state.grid;
+    const displayGrid = entityDisplayGrid;
     let hasAnimatedBrazier = false;
     if (targetCtx === ctx && includeOverlay && !customLayout && !state._previewGrid
       && state.anim.pop.size === 0 && state.anim.flash.size === 0 && state.anim.harvestPulse.size === 0
@@ -4745,7 +4746,6 @@
     }
 
     // 8. Tile Entities (with Contact Shadows & High-DPI Botanical Art)
-      const displayGrid = entityDisplayGrid;
     const drawShadow = (cx, cy, rx, ry, alpha = 0.34) => {
       targetCtx.save();
       targetCtx.fillStyle = `rgba(22, 13, 6, ${alpha})`;
