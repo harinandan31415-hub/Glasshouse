@@ -1,0 +1,9 @@
+{
+  "name": "glasshouse-browser-qa",
+  "private": true,
+  "type": "module",
+  "description": "Isolated browser validation for Glasshouse",
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}
