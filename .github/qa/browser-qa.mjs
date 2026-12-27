@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { createServer } from 'node:http';
 
 const CURRENT_FILE = path.resolve('Glasshouse-Optimized.html');
 const BASELINE_FILE = process.env.BASELINE_HTML;
@@ -26,8 +26,8 @@ function percentile(values, p) {
   const sorted = [...values].sort((a, b) => a - b);
   return Number(sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p))].toFixed(2));
 }
-function withSeed(file) {
-  const url = pathToFileURL(file);
+function withSeed(route, baseURL) {
+  const url = new URL(route, baseURL);
   url.searchParams.set('seed', SEED);
   return url.href;
 }
@@ -39,6 +39,37 @@ const baselineSha = gitBlobSha(BASELINE_FILE);
 assert(currentSha === CURRENT_BLOB, 'Current game blob mismatch: expected ' + CURRENT_BLOB + ', got ' + currentSha);
 assert(baselineSha === BASELINE_BLOB, 'Baseline game blob mismatch: expected ' + BASELINE_BLOB + ', got ' + baselineSha);
 
+const htmlFiles = new Map([
+  ['/baseline.html', readFileSync(BASELINE_FILE)],
+  ['/optimized.html', readFileSync(CURRENT_FILE)]
+]);
+const server = createServer((request, response) => {
+  if (request.method !== 'GET') {
+    response.writeHead(405, { 'Cache-Control': 'no-store' });
+    response.end('Method not allowed');
+    return;
+  }
+  const requestUrl = new URL(request.url || '/', 'http://127.0.0.1');
+  const html = htmlFiles.get(requestUrl.pathname);
+  if (!html) {
+    response.writeHead(404, { 'Cache-Control': 'no-store' });
+    response.end('Not found');
+    return;
+  }
+  response.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
+  });
+  response.end(html);
+});
+await new Promise((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(0, '127.0.0.1', resolve);
+});
+const serverAddress = server.address();
+assert(serverAddress && typeof serverAddress === 'object', 'Local QA HTTP server did not bind.');
+const baseURL = 'http://127.0.0.1:' + serverAddress.port + '/';
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 const results = [];
 const failures = [];
@@ -86,7 +117,8 @@ async function runCase(build, file, viewportName, viewport, gridSize) {
   });
 
   try {
-    await page.goto(withSeed(file), { waitUntil: 'load' });
+    const route = build === 'baseline' ? '/baseline.html' : '/optimized.html';
+    await page.goto(withSeed(route, baseURL), { waitUntil: 'load' });
     await page.locator('#titleOverlay').waitFor({ state: 'visible', timeout: 10000 });
     await page.waitForFunction(() => (window.__qaCanvasOps || 0) >= 20, null, { timeout: 30000 });
     const startupMs = await page.evaluate(() =>
@@ -240,6 +272,7 @@ try {
   }
 } finally {
   await browser.close();
+  await new Promise(resolve => server.close(resolve));
 }
 
 const comparisons = [];
