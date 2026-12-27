@@ -92,6 +92,22 @@ async function runCase(build, file, viewportName, viewport, gridSize) {
     window.__qaCanvasOps = 0;
     window.__qaFirstCanvasDrawAt = null;
     window.__qaLongTasks = [];
+    window.__qaLoopCallbackDurations = [];
+    window.__qaCollectLoopMetrics = false;
+    const nativeRequestAnimationFrame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = callback => nativeRequestAnimationFrame(timestamp => {
+      if (callback?.name !== 'loop') {
+        return callback.call(window, timestamp);
+      }
+      const startedAt = performance.now();
+      try {
+        return callback.call(window, timestamp);
+      } finally {
+        if (window.__qaCollectLoopMetrics) {
+          window.__qaLoopCallbackDurations.push(performance.now() - startedAt);
+        }
+      }
+    });
     try {
       if (typeof PerformanceObserver === 'function' &&
           PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
@@ -200,21 +216,33 @@ async function runCase(build, file, viewportName, viewport, gridSize) {
 
     // Sample the live animation loop for two seconds.
     const frames = await page.evaluate(async () => {
+      window.__qaLoopCallbackDurations = [];
+      window.__qaCollectLoopMetrics = true;
       const times = [];
       for (let i = 0; i < 121; i++) {
         times.push(await new Promise(resolve => requestAnimationFrame(resolve)));
       }
+      window.__qaCollectLoopMetrics = false;
       const intervals = [];
       for (let i = 1; i < times.length; i++) intervals.push(times[i] - times[i - 1]);
-      const sorted = [...intervals].sort((a, b) => a - b);
-      const avg = intervals.reduce((sum, value) => sum + value, 0) / Math.max(1, intervals.length);
-      const at = p => Number(sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p))].toFixed(2));
+      const summarize = values => {
+        if (!values.length) return { samples: 0, averageMs: null, medianMs: null, p95Ms: null };
+        const sorted = [...values].sort((a, b) => a - b);
+        const avg = values.reduce((sum, value) => sum + value, 0) / values.length;
+        const at = p => Number(sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p))].toFixed(2));
+        return {
+          samples: values.length,
+          averageMs: Number(avg.toFixed(2)),
+          medianMs: at(0.5),
+          p95Ms: at(0.95)
+        };
+      };
+      const cadence = summarize(intervals);
+      const loopWork = summarize(window.__qaLoopCallbackDurations);
       return {
-        samples: intervals.length,
-        averageMs: Number(avg.toFixed(2)),
-        medianMs: at(0.5),
-        p95Ms: at(0.95),
-        averageFps: Number((1000 / avg).toFixed(1))
+        ...cadence,
+        averageFps: cadence.averageMs ? Number((1000 / cadence.averageMs).toFixed(1)) : null,
+        loopWork
       };
     });
 
@@ -286,6 +314,8 @@ for (const item of viewports) {
       startupChangePercent: Number((((b.startupMs - o.startupMs) / b.startupMs) * 100).toFixed(1)),
       averageFrameTimeChangePercent: Number((((b.frameTiming.averageMs - o.frameTiming.averageMs) / b.frameTiming.averageMs) * 100).toFixed(1)),
       p95FrameTimeChangePercent: Number((((b.frameTiming.p95Ms - o.frameTiming.p95Ms) / b.frameTiming.p95Ms) * 100).toFixed(1)),
+      averageGameLoopWorkChangePercent: Number((((b.frameTiming.loopWork.averageMs - o.frameTiming.loopWork.averageMs) / b.frameTiming.loopWork.averageMs) * 100).toFixed(1)),
+      p95GameLoopWorkChangePercent: Number((((b.frameTiming.loopWork.p95Ms - o.frameTiming.loopWork.p95Ms) / b.frameTiming.loopWork.p95Ms) * 100).toFixed(1)),
       endTurnChangePercent: Number((((b.endTurnMs - o.endTurnMs) / b.endTurnMs) * 100).toFixed(1)),
       baseline: { startupMs: b.startupMs, frameTiming: b.frameTiming, endTurnMs: b.endTurnMs, runtime: b.runtime },
       optimized: { startupMs: o.startupMs, frameTiming: o.frameTiming, endTurnMs: o.endTurnMs, runtime: o.runtime }
