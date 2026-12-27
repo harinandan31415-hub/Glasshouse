@@ -2091,8 +2091,8 @@
     return x - Math.floor(x);
   }
 
-  function buildAllTextures() {
-    ['soilA', 'soilB'].forEach((name, vi) => {
+  function buildAllTextures(onComplete = null) {
+    const buildSoilTexture = (name, vi) => {
       const sz = 256;
       const cv = makeOffscreen(sz, sz);
       const g = cv.getContext('2d');
@@ -2147,9 +2147,9 @@
         g.fill();
       }
       TEXTURES[name] = cv;
-    });
+    };
 
-    {
+    const buildWalnutTexture = () => {
       const sz = 256;
       const cv = makeOffscreen(sz, sz);
       const g = cv.getContext('2d');
@@ -2177,26 +2177,54 @@
         g.fillRect(x, y, len, 1);
       }
       TEXTURES.walnut = cv;
-    }
+    };
 
-    {
+    const buildPaperTextureInBatches = () => {
       const sz = 256;
       const cv = makeOffscreen(sz, sz);
       const g = cv.getContext('2d');
-      for (let i = 0; i < 2400; i++) {
-        const x = detRand(i * 31.7) * sz;
-        const y = detRand(i * 47.3) * sz;
-        const light = detRand(i * 61.1) > 0.5;
-        g.fillStyle = light ? 'rgba(255, 248, 232, 0.26)' : 'rgba(54, 42, 28, 0.20)';
-        g.fillRect(x, y, detRand(i * 11.3) > 0.8 ? 2 : 1, 1);
-      }
-      TEXTURES.paper = cv;
-    }
+      let i = 0;
+      const drawBatch = () => {
+        const batchStart = performance.now();
+        while (i < 2400 && (i === 0 || performance.now() - batchStart < 4)) {
+          const x = detRand(i * 31.7) * sz;
+          const y = detRand(i * 47.3) * sz;
+          const light = detRand(i * 61.1) > 0.5;
+          g.fillStyle = light ? 'rgba(255, 248, 232, 0.26)' : 'rgba(54, 42, 28, 0.20)';
+          g.fillRect(x, y, detRand(i * 11.3) > 0.8 ? 2 : 1, 1);
+          i++;
+        }
+        if (i < 2400) {
+          requestAnimationFrame(drawBatch);
+          return;
+        }
+        TEXTURES.paper = cv;
+        PATTERNS.soilA = TEXTURES.soilA ? ctx.createPattern(TEXTURES.soilA, 'repeat') : null;
+        PATTERNS.soilB = TEXTURES.soilB ? ctx.createPattern(TEXTURES.soilB, 'repeat') : null;
+        PATTERNS.walnut = TEXTURES.walnut ? ctx.createPattern(TEXTURES.walnut, 'repeat') : null;
+        PATTERNS.paper = ctx.createPattern(TEXTURES.paper, 'repeat');
+        if (typeof onComplete === 'function') onComplete();
+      };
+      requestAnimationFrame(drawBatch);
+    };
 
-    PATTERNS.soilA = ctx.createPattern(TEXTURES.soilA, 'repeat');
-    PATTERNS.soilB = ctx.createPattern(TEXTURES.soilB, 'repeat');
-    PATTERNS.walnut = ctx.createPattern(TEXTURES.walnut, 'repeat');
-    PATTERNS.paper = ctx.createPattern(TEXTURES.paper, 'repeat');
+    const textureJobs = [
+      () => buildSoilTexture('soilA', 0),
+      () => buildSoilTexture('soilB', 1),
+      buildWalnutTexture,
+    ];
+    let jobIndex = 0;
+    const buildNextTexture = () => {
+      try {
+        textureJobs[jobIndex++]();
+      } catch (err) {
+        console.error('Glasshouse texture generation error:', err);
+        showToast('Garden textures could not be prepared. Using fallback surfaces.', 6000);
+      }
+      if (jobIndex < textureJobs.length) requestAnimationFrame(buildNextTexture);
+      else buildPaperTextureInBatches();
+    };
+    requestAnimationFrame(buildNextTexture);
   }
 
   function buildAllSprites(onComplete = null) {
@@ -3701,14 +3729,15 @@
   const ADJ = [[-1, 0], [1, 0], [0, -1], [0, 1]];
   const DIR_INDEX = { N: 0, E: 1, S: 2, W: 3 };
 
+  const REFLECT_SLASH = { N: 'E', E: 'N', S: 'W', W: 'S' };
+  const REFLECT_BACKSLASH = { N: 'W', W: 'N', S: 'E', E: 'S' };
+  const PERP_NS = ['E', 'W'];
+  const PERP_EW = ['N', 'S'];
   function reflectDir(dirKey, orient) {
-    if (orient === '/') {
-      return { N: 'E', E: 'N', S: 'W', W: 'S' }[dirKey];
-    }
-    return { N: 'W', W: 'N', S: 'E', E: 'S' }[dirKey];
+    return (orient === '/' ? REFLECT_SLASH : REFLECT_BACKSLASH)[dirKey];
   }
   function perpDirs(dirKey) {
-    return (dirKey === 'N' || dirKey === 'S') ? ['E', 'W'] : ['N', 'S'];
+    return (dirKey === 'N' || dirKey === 'S') ? PERP_NS : PERP_EW;
   }
 
   const simulationCache = new Map();
@@ -4683,7 +4712,7 @@
         }
       }
     }
-    const canCacheEntities = targetCtx === ctx && includeOverlay && !customLayout && !state._previewGrid
+    const canCacheEntities = targetCtx === ctx && includeOverlay && !customLayout
       && !state.resolving && !hasAnimatedBrazier
       && state.anim.pop.size === 0 && state.anim.flash.size === 0 && state.anim.harvestPulse.size === 0
       && sim.windHits.length === 0
@@ -5376,8 +5405,11 @@
     const warnEl = document.getElementById('etpWarn');
     if (!box || !ptsEl || !conEl || !warnEl) return;
 
-    const shatters = sim.windHits.filter(h => h.willShatter).length;
-    const cracks = sim.windHits.filter(h => !h.willShatter).length;
+    let shatters = 0, cracks = 0;
+    for (let i = 0; i < sim.windHits.length; i++) {
+      if (sim.windHits[i].willShatter) shatters++;
+      else cracks++;
+    }
     const chills = sim.chillHitCount;
     const isAutumnRisk = sim.contract.id === 'autumn_shelter' && state.turn === gCfg().turns && chills > 0;
     const key = `${sim.totalPts}|${isPreviewing ? 1 : 0}|${previewDelta}|${sim.contract.cur}|${sim.contract.goal}|${sim.contract.met ? 1 : 0}|${isAutumnRisk ? 1 : 0}|${shatters}|${cracks}|${chills}`;
@@ -7473,15 +7505,21 @@
     state.flipsLeft = state.modifier === 'nomirrors' ? 0 : gCfg().flips;
     openModal('titleOverlay', document.getElementById('btnStartGame'));
 
-    // Let the browser paint the fully interactive title UI before generating
-    // canvas assets. Sprite rasterization then proceeds in short frame batches.
+    // Let the title UI paint first. Procedural textures and sprites are then
+    // prepared in bounded frame batches without changing their drawing content.
     requestAnimationFrame(() => requestAnimationFrame(() => {
       try {
-        buildAllTextures();
-        buildAllSprites(() => {
-          resizeCanvas();
-          lastT = performance.now();
-          requestLoopFrame();
+        buildAllTextures(() => {
+          try {
+            buildAllSprites(() => {
+              resizeCanvas();
+              lastT = performance.now();
+              requestLoopFrame();
+            });
+          } catch (err) {
+            console.error('Glasshouse sprite initialization error:', err);
+            showToast('Garden artwork could not be prepared. Please refresh.', 6000);
+          }
         });
       } catch (err) {
         console.error('Glasshouse asset initialization error:', err);
