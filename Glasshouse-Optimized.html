@@ -2179,31 +2179,47 @@
       TEXTURES.walnut = cv;
     };
 
+    const finishTextures = () => {
+      try {
+        PATTERNS.soilA = TEXTURES.soilA ? ctx.createPattern(TEXTURES.soilA, 'repeat') : null;
+        PATTERNS.soilB = TEXTURES.soilB ? ctx.createPattern(TEXTURES.soilB, 'repeat') : null;
+        PATTERNS.walnut = TEXTURES.walnut ? ctx.createPattern(TEXTURES.walnut, 'repeat') : null;
+        PATTERNS.paper = TEXTURES.paper ? ctx.createPattern(TEXTURES.paper, 'repeat') : null;
+      } catch (err) {
+        console.error('Glasshouse pattern creation error:', err);
+        PATTERNS.soilA = PATTERNS.soilB = PATTERNS.walnut = PATTERNS.paper = null;
+      }
+      if (typeof onComplete === 'function') onComplete();
+    };
+
     const buildPaperTextureInBatches = () => {
       const sz = 256;
       const cv = makeOffscreen(sz, sz);
       const g = cv.getContext('2d');
       let i = 0;
       const drawBatch = () => {
-        const batchStart = performance.now();
-        while (i < 2400 && (i === 0 || performance.now() - batchStart < 4)) {
-          const x = detRand(i * 31.7) * sz;
-          const y = detRand(i * 47.3) * sz;
-          const light = detRand(i * 61.1) > 0.5;
-          g.fillStyle = light ? 'rgba(255, 248, 232, 0.26)' : 'rgba(54, 42, 28, 0.20)';
-          g.fillRect(x, y, detRand(i * 11.3) > 0.8 ? 2 : 1, 1);
-          i++;
+        try {
+          const batchStart = performance.now();
+          while (i < 2400 && (i === 0 || performance.now() - batchStart < 4)) {
+            const x = detRand(i * 31.7) * sz;
+            const y = detRand(i * 47.3) * sz;
+            const light = detRand(i * 61.1) > 0.5;
+            g.fillStyle = light ? 'rgba(255, 248, 232, 0.26)' : 'rgba(54, 42, 28, 0.20)';
+            g.fillRect(x, y, detRand(i * 11.3) > 0.8 ? 2 : 1, 1);
+            i++;
+          }
+        } catch (err) {
+          console.error('Glasshouse paper texture error:', err);
+          TEXTURES.paper = null;
+          finishTextures();
+          return;
         }
         if (i < 2400) {
           requestAnimationFrame(drawBatch);
           return;
         }
         TEXTURES.paper = cv;
-        PATTERNS.soilA = TEXTURES.soilA ? ctx.createPattern(TEXTURES.soilA, 'repeat') : null;
-        PATTERNS.soilB = TEXTURES.soilB ? ctx.createPattern(TEXTURES.soilB, 'repeat') : null;
-        PATTERNS.walnut = TEXTURES.walnut ? ctx.createPattern(TEXTURES.walnut, 'repeat') : null;
-        PATTERNS.paper = ctx.createPattern(TEXTURES.paper, 'repeat');
-        if (typeof onComplete === 'function') onComplete();
+        finishTextures();
       };
       requestAnimationFrame(drawBatch);
     };
@@ -4704,7 +4720,7 @@
     const entityDisplayGrid = (includeOverlay && state._previewGrid) ? state._previewGrid : state.grid;
     const displayGrid = entityDisplayGrid;
     let hasAnimatedBrazier = false;
-    if (targetCtx === ctx && includeOverlay && !customLayout && !state._previewGrid
+    if (targetCtx === ctx && includeOverlay && !customLayout
       && state.anim.pop.size === 0 && state.anim.flash.size === 0 && state.anim.harvestPulse.size === 0
       && sim.windHits.length === 0) {
       for (let r = 0; r < N && !hasAnimatedBrazier; r++) {
