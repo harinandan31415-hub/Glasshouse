@@ -1,13 +1,25 @@
 import { chromium } from 'playwright';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
 
-const CURRENT_FILE = path.resolve('Glasshouse-Optimized.html');
-const BASELINE_FILE = process.env.BASELINE_HTML;
+const CURRENT_COMMIT = '4f586a20d5edc887727a442cc4aca4e96c9c8ca0';
+const BASELINE_COMMIT = 'e78391795b8ac599f37be99ad7c49a662927506c';
 const CURRENT_BLOB = '79c192ee654ef96cab9c6b062a3c800e0ca2cd64';
 const BASELINE_BLOB = '7ce016801a0caaabf09158b75c31a80b6270ff26';
+const QA_TEMP_DIR = mkdtempSync(path.join(tmpdir(), 'glasshouse-browser-qa-'));
+const CURRENT_FILE = path.join(QA_TEMP_DIR, 'Glasshouse-optimized.html');
+const BASELINE_FILE = path.join(QA_TEMP_DIR, 'Glasshouse-baseline.html');
+
+function readGitFile(commit, filePath) {
+  return execFileSync('git', ['show', commit + ':' + filePath], { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
+}
+
+writeFileSync(CURRENT_FILE, readGitFile(CURRENT_COMMIT, 'Glasshouse-Optimized.html'));
+writeFileSync(BASELINE_FILE, readGitFile(BASELINE_COMMIT, 'Glasshouse-Optimized.html'));
 const SEED = 'QA-GLASSHOUSE-2026';
 const ARTIFACTS = path.resolve('qa-artifacts');
 const SCREENSHOTS = path.join(ARTIFACTS, 'screenshots');
@@ -32,8 +44,8 @@ function withSeed(route, baseURL) {
   return url.href;
 }
 
-assert(existsSync(CURRENT_FILE), 'Current canonical game file is missing.');
-assert(BASELINE_FILE && existsSync(BASELINE_FILE), 'The pre-optimization baseline file is missing.');
+assert(existsSync(CURRENT_FILE), 'Could not extract the current canonical game file from Git.');
+assert(existsSync(BASELINE_FILE), 'Could not extract the pre-optimization baseline from Git.');
 const currentSha = gitBlobSha(CURRENT_FILE);
 const baselineSha = gitBlobSha(BASELINE_FILE);
 assert(currentSha === CURRENT_BLOB, 'Current game blob mismatch: expected ' + CURRENT_BLOB + ', got ' + currentSha);
@@ -301,6 +313,7 @@ try {
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));
+  rmSync(QA_TEMP_DIR, { recursive: true, force: true });
 }
 
 const comparisons = [];
@@ -327,7 +340,8 @@ const report = {
   generatedAt: new Date().toISOString(),
   currentBlob: currentSha,
   baselineBlob: baselineSha,
-  baselineCommit: 'e78391795b8ac599f37be99ad7c49a662927506c',
+  currentCommit: CURRENT_COMMIT,
+  baselineCommit: BASELINE_COMMIT,
   seed: SEED,
   results,
   comparisons,
