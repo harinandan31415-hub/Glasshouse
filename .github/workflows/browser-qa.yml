@@ -1,7 +1,9 @@
 name: Glasshouse browser validation
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - qa/glasshouse-browser-validation-2026-12-27
 
 permissions:
   contents: read
