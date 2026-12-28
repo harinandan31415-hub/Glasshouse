@@ -16,7 +16,8 @@ Glasshouse is a self-contained, turn-based four-season rooftop conservatory puzz
 - No open PR was found during the 2026-12-28 check.
 
 ## Read order
-1. `docs/SESSION_HANDOFF.md` — current verified state, QA discrepancy, next action.
+1. `docs/ACTIVE_GOAL.md` — current objective, definition of done, constraints, progress, blockers, and next action.
+2. `docs/SESSION_HANDOFF.md` — current verified state, QA discrepancy, next action.
 2. `README.md` — canonical build and repository contents.
 3. `.github/qa/README.md` on the intended QA branch — browser test instructions and pinned commit pair.
 4. `.github/qa/browser-qa.mjs` and `.github/qa/run-browser-qa.ps1` — exact test implementation.
@@ -38,5 +39,11 @@ Glasshouse is a self-contained, turn-based four-season rooftop conservatory puzz
 ## Next action
 Verify the live working branch and inspect the user’s intended QA comparison. Reconcile the README's branch-switch instructions with the exact candidate/baseline commits in the runner before asking the user to run it. Then use the local PowerShell QA runner and review its JSON report and screenshots; do not make performance claims from one noisy run.
 
+## Goal workflow
+- The active objective is stored in `docs/ACTIVE_GOAL.md`; one active goal per project unless the user explicitly requests otherwise.
+- “Let's continue with Glasshouse” resumes this repository and loads its active goal. Once the project is established in a conversation, “Let's continue our work” continues the same goal; adding “fast” prioritizes the next valuable action and keeps explanations concise without skipping safeguards or validation.
+- Support natural-language operations: set a new goal, report status, pause, resume, change, and complete only after verifying the definition of done.
+- Update the active goal and session handoff during substantial work. Archive materially replaced goals under `docs/goals/archive/` when useful.
+
 ## Resume
-Fetch the latest GitHub state, stay on the relevant feature branch, read this file and `docs/SESSION_HANDOFF.md`, then inspect only the game or QA files relevant to the requested work.
+Fetch the latest GitHub state, verify the intended working branch, read this file, `docs/ACTIVE_GOAL.md`, and `docs/SESSION_HANDOFF.md`, then inspect only the game or QA files relevant to the requested work.

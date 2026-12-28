@@ -2,6 +2,9 @@
 
 Last updated: 2026-12-28
 
+## Active goal
+No development goal is currently assigned. See [`docs/ACTIVE_GOAL.md`](ACTIVE_GOAL.md). The documented QA mismatch is a suggested next task, not an automatically selected goal.
+
 ## Live repository checkpoint
 - Repository: `harinandan31415-hub/Glasshouse`
 - Current working branch for the latest QA/performance work: `perf/frame-loop-allocation-reduction`
