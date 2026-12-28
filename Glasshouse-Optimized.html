@@ -4949,7 +4949,7 @@
             if (damaged) {
               const bx = x + badgeOff;
               const by = y + badgeOff;
-              targetCtx.fillStyle = hitKind === 'shatter' ? '#991b1b' : '#92400e';
+              targetCtx.fillStyle = hitFlag === 2 ? '#991b1b' : '#92400e';
               targetCtx.beginPath(); targetCtx.arc(bx, by, badgeR, 0, Math.PI * 2); targetCtx.fill();
               targetCtx.strokeStyle = '#ffffff';
               targetCtx.lineWidth = 1.25;
@@ -4961,10 +4961,10 @@
               targetCtx.fillText('1', bx, by + 0.5);
             }
 
-            if (hitKind) {
+            if (hitFlag) {
               const bx = x + tile - badgeOff;
               const by = y + badgeOff;
-              const isShatter = hitKind === 'shatter';
+              const isShatter = hitFlag === 2;
               targetCtx.fillStyle = isShatter ? '#dc2626' : '#d97706';
               targetCtx.beginPath(); targetCtx.arc(bx, by, badgeR, 0, Math.PI * 2); targetCtx.fill();
               targetCtx.strokeStyle = '#ffffff';
