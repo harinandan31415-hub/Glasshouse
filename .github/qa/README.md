@@ -20,7 +20,7 @@ From PowerShell, inside your existing Glasshouse Git checkout:
 
 The script reads both exact HTML files directly from their Git commit objects using git show. It does not use a possibly stale Glasshouse-Optimized.html in your working folder, and does not create or switch a secondary worktree. This also avoids Windows CRLF/LF working-copy differences: blob checks are performed against the original committed bytes.
 
-The candidate game is pinned to commit 7aedb6177863f3289963ed643928911048a72833 (blob 666d7cbc85cab79df07db33eb173ce38bdf7e6f9). The baseline is pinned to commit 4f586a20d5edc887727a442cc4aca4e96c9c8ca0 (blob 79c192ee654ef96cab9c6b062a3c800e0ca2cd64), the previously validated optimized build immediately before this patch. The original pre-optimization baseline remains available in the earlier QA branch history. If either commit is not available locally, fetch the repository and rerun.
+The candidate game is pinned to commit 5dc7c723709118b4138d7e42ca6e58b3681f1d27 (blob c0d2ad0c37aad6abc67b23849aee16031821d4e2). The baseline is pinned to commit 4f586a20d5edc887727a442cc4aca4e96c9c8ca0 (blob 79c192ee654ef96cab9c6b062a3c800e0ca2cd64), the previously validated optimized build immediately before this patch. The original pre-optimization baseline remains available in the earlier QA branch history. If either commit is not available locally, fetch the repository and rerun.
 
 The script installs Playwright only under .github/qa/node_modules, downloads Chromium if necessary, and writes generated reports into qa-artifacts. It does not modify main, the canonical game file, or your original project files.
 

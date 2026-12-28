@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
 
-const CURRENT_COMMIT = '7aedb6177863f3289963ed643928911048a72833';
+const CURRENT_COMMIT = '5dc7c723709118b4138d7e42ca6e58b3681f1d27';
 const BASELINE_COMMIT = '4f586a20d5edc887727a442cc4aca4e96c9c8ca0';
-const CURRENT_BLOB = '666d7cbc85cab79df07db33eb173ce38bdf7e6f9';
+const CURRENT_BLOB = 'c0d2ad0c37aad6abc67b23849aee16031821d4e2';
 const BASELINE_BLOB = '79c192ee654ef96cab9c6b062a3c800e0ca2cd64';
 const QA_TEMP_DIR = mkdtempSync(path.join(tmpdir(), 'glasshouse-browser-qa-'));
 const CURRENT_FILE = path.join(QA_TEMP_DIR, 'Glasshouse-optimized.html');

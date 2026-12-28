@@ -6,7 +6,7 @@ if ($LASTEXITCODE -ne 0 -or -not $RepoRoot) {
 }
 Set-Location $RepoRoot
 
-$CurrentCommit = "7aedb6177863f3289963ed643928911048a72833"
+$CurrentCommit = "5dc7c723709118b4138d7e42ca6e58b3681f1d27"
 $BaselineCommit = "4f586a20d5edc887727a442cc4aca4e96c9c8ca0"
 
 Write-Host "[1/3] Checking that the exact GitHub game versions are available locally..." -ForegroundColor Cyan
