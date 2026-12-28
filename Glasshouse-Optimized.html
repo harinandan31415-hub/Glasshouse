@@ -3949,6 +3949,7 @@
     // 4. Wind Gale Simulation & Glass / Stained Shielding
     const sheltered = new Uint8Array(cellCount);
     const windHits = [];
+    let windHitFlags = null;
     const windRays = [];
     const wd = DIRS[season.windDir];
 
@@ -3974,6 +3975,8 @@
               const willShatter = (t.hp - galePower) <= 0;
               hitShatter = willShatter;
               windHits.push({ r, c, type: t.type, hp: t.hp, willShatter });
+              if (!windHitFlags) windHitFlags = new Uint8Array(cellCount);
+              windHitFlags[r * N + c] = willShatter ? 2 : 1;
             }
           }
         }
@@ -4107,7 +4110,7 @@
     else { cur = stage2PlusReady; met = cur >= cDef.goal; }
 
     return {
-      wet, wetViaPipe, heated, lit, sheltered, raySegs, windHits, windRays, galePower,
+      wet, wetViaPipe, heated, lit, sheltered, raySegs, windHits, windHitFlags, windRays, galePower,
       plantInfo, totalBasePts, totalBonusPts, totalChillPenalty, totalPts,
       litWetBlooms, rainbowBlooms, stage2PlusReady, shelteredPlants, chillHitCount, stage3Count,
       contract: { ...cDef, cur, met },
@@ -4777,13 +4780,7 @@
       }
 
     // 7. Build wind-hit lookup for crisp glass/stained legibility cues
-    const windHitMap = new Array(N * N);
-    if (includeOverlay && sim.windHits && sim.windHits.length) {
-      for (let i = 0; i < sim.windHits.length; i++) {
-        const h = sim.windHits[i];
-        windHitMap[h.r * N + h.c] = h.willShatter ? 'shatter' : 'crack';
-      }
-    }
+    const windHitFlags = includeOverlay ? sim.windHitFlags : null;
 
     // 8. Tile Entities (with Contact Shadows & High-DPI Botanical Art)
     const drawShadow = (cx, cy, rx, ry, alpha = 0.34) => {
@@ -4918,16 +4915,16 @@
 
         // Crisp screen-pixel durability & wind-hit overlays on glass / stained tiles
         if (includeOverlay && (cell.type === 'glass' || cell.type === 'stained')) {
-          const hitKind = windHitMap[r * N + c] || null;
+          const hitFlag = windHitFlags ? windHitFlags[cellIndex] : 0;
           const damaged = cell.hp === 1;
-          if (damaged || hitKind) {
+          if (damaged || hitFlag) {
             const badgeR = Math.max(5.5, Math.min(9.5, tile * 0.145));
             const badgeOff = Math.max(badgeR + 1.5, tile * 0.17);
             const warnPulse = prefs.fastAnim ? 1 : (0.78 + Math.sin(tSec * 6.5) * 0.22);
 
             targetCtx.save();
-            if (hitKind) {
-              const isShatter = hitKind === 'shatter';
+            if (hitFlag) {
+              const isShatter = hitFlag === 2;
               targetCtx.strokeStyle = 'rgba(24, 10, 6, 0.55)';
               targetCtx.lineWidth = Math.max(3, tile * 0.095);
               targetCtx.beginPath(); targetCtx.roundRect(x + 2, y + 2, tile - 4, tile - 4, 5); targetCtx.stroke();
@@ -5048,6 +5045,14 @@
     targetCtx.save();
     targetCtx.lineCap = 'round';
     targetCtx.globalCompositeOperation = 'lighter';
+    const currentTransform = typeof targetCtx.getTransform === 'function' ? targetCtx.getTransform() : null;
+    const transformKey = currentTransform
+      ? `${currentTransform.a}|${currentTransform.b}|${currentTransform.c}|${currentTransform.d}|${currentTransform.e}|${currentTransform.f}`
+      : 'default';
+    const currentSunDir = DIRS[currentSeason().sunDir];
+    const entrySunDir = (state.forecastMode && state.seasonIdx < TOTAL_SEASONS - 1)
+      ? DIRS[SEASONS[state.seasonIdx + 1].sunDir]
+      : currentSunDir;
     let gradientCache = lightGradientCaches.get(targetCtx);
     if (!gradientCache) { gradientCache = new Map(); lightGradientCaches.set(targetCtx, gradientCache); }
     for (const seg of raySegs) {
@@ -5056,17 +5061,13 @@
       const x2 = lay.ox + (seg.c2 + 0.5) * lay.tile;
       const y2 = lay.oy + (seg.r2 + 0.5) * lay.tile;
       if (seg.entry) {
-        const d = DIRS[currentSeason().sunDir];
-        const previewD = (state.forecastMode && state.seasonIdx < TOTAL_SEASONS - 1) ? DIRS[SEASONS[state.seasonIdx + 1].sunDir] : d;
-        x1 -= previewD.dc * lay.tile * 0.52;
-        y1 -= previewD.dr * lay.tile * 0.52;
+        x1 -= entrySunDir.dc * lay.tile * 0.52;
+        y1 -= entrySunDir.dr * lay.tile * 0.52;
       }
       const pulse = 0.85 + Math.sin(tSec * 3.8 + (seg.r1 + seg.c1) * 0.7) * 0.15;
 
       targetCtx.globalAlpha = pulse;
       if (seg.rainbow) {
-        const transform = targetCtx.getTransform ? targetCtx.getTransform() : null;
-        const transformKey = transform ? `${transform.a}|${transform.b}|${transform.c}|${transform.d}|${transform.e}|${transform.f}` : 'default';
         const gradientKey = `${x1}|${y1}|${x2}|${y2}|${transformKey}`;
         let g = gradientCache.get(gradientKey);
         if (!g) {
@@ -5154,6 +5155,11 @@
   function drawSynergyLens(targetCtx, lay, grid, sim, tSec) {
     const N = lay.N;
     const pulse = 0.68 + Math.sin(tSec * 4.2) * 0.24;
+    const pulseText = pulse.toFixed(2);
+    const orchidStroke = `rgba(192, 132, 252, ${pulseText})`;
+    const camelliaWetStroke = `rgba(244, 63, 94, ${pulseText})`;
+    const brazierStroke = `rgba(251, 146, 60, ${(pulse * 0.85).toFixed(2)})`;
+    const pipeStroke = `rgba(56, 189, 248, ${pulseText})`;
     targetCtx.save();
     targetCtx.lineCap = 'round';
     for (let r = 0; r < N; r++) {
@@ -5169,7 +5175,7 @@
             if (nt && (nt.type === 'glass' || nt.type === 'stained')) {
               const q = cellCenter(nr, nc, lay);
               targetCtx.setLineDash([]);
-              targetCtx.strokeStyle = `rgba(192, 132, 252, ${pulse.toFixed(2)})`;
+              targetCtx.strokeStyle = orchidStroke;
               targetCtx.lineWidth = 3;
               targetCtx.beginPath(); targetCtx.moveTo(p.x, p.y); targetCtx.lineTo(q.x, q.y); targetCtx.stroke();
             }
@@ -5183,7 +5189,7 @@
               const neighborWet = sim.wet[nr * N + nc] !== 0;
               targetCtx.setLineDash(neighborWet ? [] : [4, 4]);
               targetCtx.strokeStyle = neighborWet
-                ? `rgba(244, 63, 94, ${pulse.toFixed(2)})`
+                ? camelliaWetStroke
                 : 'rgba(244, 63, 94, 0.36)';
               targetCtx.lineWidth = neighborWet ? 2.6 : 1.7;
               targetCtx.beginPath(); targetCtx.moveTo(p.x, p.y); targetCtx.lineTo(q.x, q.y); targetCtx.stroke();
@@ -5191,7 +5197,7 @@
           });
         } else if (t.type === 'brazier') {
           targetCtx.setLineDash([]);
-          targetCtx.strokeStyle = `rgba(251, 146, 60, ${(pulse * 0.85).toFixed(2)})`;
+          targetCtx.strokeStyle = brazierStroke;
           targetCtx.lineWidth = 2.5;
           ADJ.forEach(([dr, dc]) => {
             const nr = r + dr, nc = c + dc;
@@ -5206,7 +5212,7 @@
             if (jr >= 0 && jr < N && jc >= 0 && jc < N) {
               const q = cellCenter(jr, jc, lay);
               targetCtx.setLineDash([5, 5]);
-              targetCtx.strokeStyle = `rgba(56, 189, 248, ${pulse.toFixed(2)})`;
+              targetCtx.strokeStyle = pipeStroke;
               targetCtx.lineWidth = 2.4;
               targetCtx.beginPath(); targetCtx.moveTo(p.x, p.y); targetCtx.lineTo(q.x, q.y); targetCtx.stroke();
             }
@@ -5237,6 +5243,7 @@
     return width;
   }
 
+  const COMPASS_ARROWS = { N: '↓', S: '↑', W: '→', E: '←' };
   function drawCompassMarkers(targetCtx, lay, season, galePower, tSec, isForecast) {
     const drawBadge = (side, txt, bg, stroke, fg) => {
       const gap = Math.max(18, Math.min(26, lay.tile * 0.36));
@@ -5267,13 +5274,12 @@
       targetCtx.restore();
     };
 
-    const arrow = { N: '↓', S: '↑', W: '→', E: '←' };
-    const sunLabel = `${isForecast ? 'Next ' : ''}☀ ${arrow[season.sunDir]}`;
+    const sunLabel = `${isForecast ? 'Next ' : ''}☀ ${COMPASS_ARROWS[season.sunDir]}`;
     drawBadge(season.sunDir, sunLabel, 'rgba(255, 245, 200, 0.94)', '#b4781c', '#452708');
 
     const windLabel = galePower > 0
-      ? `${isForecast ? 'Next ' : ''}💨 ${arrow[season.windDir]} G${galePower}`
-      : `${isForecast ? 'Next ' : ''}🍃 ${arrow[season.windDir]}`;
+      ? `${isForecast ? 'Next ' : ''}💨 ${COMPASS_ARROWS[season.windDir]} G${galePower}`
+      : `${isForecast ? 'Next ' : ''}🍃 ${COMPASS_ARROWS[season.windDir]}`;
     drawBadge(
       season.windDir,
       windLabel,
@@ -5285,9 +5291,9 @@
 
   function updateAndDrawAmbient(dt, season) {
     ctx.save();
+    const windPush = season.windDir === 'W' ? 28 : season.windDir === 'E' ? -28 : 0;
     for (const a of state.ambient) {
       a.phase += dt * 1.4;
-      const windPush = season.windDir === 'W' ? 28 : season.windDir === 'E' ? -28 : 0;
       a.x += (a.vx + windPush + Math.sin(a.phase) * 14) * dt;
       a.y += a.vy * dt;
       a.rot += a.vrot * dt;
@@ -5566,21 +5572,25 @@
     const { r, c } = focus;
     const cur = state.grid[r][c];
     const tool = state.selectedTool;
-    let virt = cloneGrid(state.grid);
+    let virt = null;
     let changed = false;
     let salvage = 0;
 
     if (tool === 'trowel' && cur && cur.type !== 'cistern' && state.actionsLeft > 0) {
+      virt = cloneGrid(state.grid);
       virt[r][c] = null;
       changed = true;
       if (cur.type === 'rubble') salvage = 2;
     } else if (cur?.type === 'mirror' && (state.flipsLeft > 0 || state.actionsLeft > 0)) {
+      virt = cloneGrid(state.grid);
       virt[r][c].orient = cur.orient === '/' ? '\\' : '/';
       changed = true;
     } else if (tool !== 'trowel' && (cur?.type === 'glass' || cur?.type === 'stained') && cur.hp === 1 && state.actionsLeft > 0 && (state.supply[cur.type] || 0) > 0) {
+      virt = cloneGrid(state.grid);
       virt[r][c].hp = 2;
       changed = true;
     } else if (!cur && tool !== 'trowel' && state.actionsLeft > 0 && (state.supply[tool] || 0) > 0) {
+      virt = cloneGrid(state.grid);
       if (tool === 'sprout') virt[r][c] = { type: 'plant', species: state.selectedSpecies, stage: 1, witherRisk: false, wateredLast: false, litLast: false };
       else if (tool === 'mirror') virt[r][c] = { type: 'mirror', orient: state.mirrorOrient };
       else if (tool === 'glass' || tool === 'stained') virt[r][c] = { type: tool, hp: 2 };
